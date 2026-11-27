@@ -8235,7 +8235,7 @@ export default function App() {
 
   return (
     <div
-      className={`relative w-screen h-screen overflow-hidden font-sans bg-slate-950 text-slate-900 flex flex-col ${
+      className={`relative w-screen h-[100dvh] overflow-hidden font-sans bg-slate-950 text-slate-900 flex flex-col ${
         pickingFor || pickingOwnerDestForService ? 'creating-pin-mode' : ''
       }`}
     >
@@ -8305,7 +8305,7 @@ export default function App() {
       {/* Search Bar at the Top (White) */}
       <div
         ref={searchContainerRef}
-        className="absolute top-6 left-1/2 -translate-x-1/2 z-[1000] w-[calc(100%-2rem)] max-w-md"
+        className="absolute top-4 sm:top-6 left-1/2 -translate-x-1/2 z-[1000] w-[calc(100%-2rem)] max-w-md pt-[env(safe-area-inset-top)]"
       >
         <form onSubmit={handleSearch} className="relative flex items-center">
           <button
@@ -14144,7 +14144,7 @@ export default function App() {
       })()}
 
       {/* Bottom Right Floating Action Bubbles (Separated) */}
-      <div className="absolute bottom-6 right-5 z-[1000] flex flex-col items-center gap-2">
+      <div className="absolute bottom-6 sm:bottom-8 right-4 sm:right-5 z-[1000] flex flex-col items-center gap-2 pb-[env(safe-area-inset-bottom)]">
         {/* Small Seekers Trade Icon (At the top of the Menu icon, more upper) */}
         {activeOverlay === null &&
           !showSeekersFullScreen &&
