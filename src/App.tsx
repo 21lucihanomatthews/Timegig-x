@@ -1176,8 +1176,6 @@ export default function App() {
   // Create menu & pick-on-map mode
   const [activeOverlay, setActiveOverlay] = useState<CreateMenuSection>(null);
   const [showStartupSplash, setShowStartupSplash] = useState(true);
-  const [emptiedMenuIcon, setEmptiedMenuIcon] = useState<string | null>(null);
-  const menuIconTimeoutRef = useRef<number | null>(null);
   const [pickingFor, setPickingFor] = useState<'post' | 'sell' | 'service' | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isApplyingPostId, setIsApplyingPostId] = useState<string | null>(null);
@@ -1305,35 +1303,9 @@ export default function App() {
     return () => window.clearTimeout(timer);
   }, [showStartupSplash]);
 
-  useEffect(() => {
-    if (activeOverlay !== 'menu') {
-      setEmptiedMenuIcon(null);
-      if (menuIconTimeoutRef.current !== null) {
-        window.clearTimeout(menuIconTimeoutRef.current);
-        menuIconTimeoutRef.current = null;
-      }
-    }
-  }, [activeOverlay]);
-
-  useEffect(() => {
-    return () => {
-      if (menuIconTimeoutRef.current !== null) {
-        window.clearTimeout(menuIconTimeoutRef.current);
-      }
-    };
-  }, []);
-
-  const handleMenuFeatureClick = (iconKey: string, action: () => void) => {
+  const handleMenuFeatureClick = (action: () => void) => {
     triggerClickSound();
-    if (menuIconTimeoutRef.current !== null) {
-      window.clearTimeout(menuIconTimeoutRef.current);
-    }
-    setEmptiedMenuIcon(iconKey);
-    menuIconTimeoutRef.current = window.setTimeout(() => {
-      menuIconTimeoutRef.current = null;
-      setEmptiedMenuIcon(null);
-      action();
-    }, 160);
+    action();
   };
 
   // Create Post form fields
@@ -10674,7 +10646,7 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() =>
-                      handleMenuFeatureClick('post', () => {
+                      handleMenuFeatureClick(() => {
                         setFormError(null);
                         setActiveOverlay('post');
                       })
@@ -10682,14 +10654,12 @@ export default function App() {
                     className="flex flex-col items-center justify-center gap-1.5 p-2 min-h-[44px] bg-transparent outline-none focus:outline-none transition-transform hover:scale-105 active:scale-95 cursor-pointer"
                   >
                     <div className="w-12 h-12 flex items-center justify-center">
-                      {emptiedMenuIcon !== 'post' && (
-                        <PenSquare
-                          className="w-7 h-7 text-rose-400 drop-shadow-sm"
-                          fill="currentColor"
-                          fillOpacity={0.28}
-                          strokeWidth={1.85}
-                        />
-                      )}
+                      <PenSquare
+                        className="w-7 h-7 text-rose-400 drop-shadow-sm"
+                        fill="currentColor"
+                        fillOpacity={0.28}
+                        strokeWidth={1.85}
+                      />
                     </div>
                     <span className="text-xs font-medium text-white text-center">Create Post</span>
                   </button>
@@ -10697,7 +10667,7 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() =>
-                      handleMenuFeatureClick('sell', () => {
+                      handleMenuFeatureClick(() => {
                         setFormError(null);
                         setActiveOverlay('sell');
                       })
@@ -10705,14 +10675,12 @@ export default function App() {
                     className="flex flex-col items-center justify-center gap-1.5 p-2 min-h-[44px] bg-transparent outline-none focus:outline-none transition-transform hover:scale-105 active:scale-95 cursor-pointer"
                   >
                     <div className="w-12 h-12 flex items-center justify-center">
-                      {emptiedMenuIcon !== 'sell' && (
-                        <Tag
-                          className="w-7 h-7 text-emerald-400 drop-shadow-sm"
-                          fill="currentColor"
-                          fillOpacity={0.28}
-                          strokeWidth={1.85}
-                        />
-                      )}
+                      <Tag
+                        className="w-7 h-7 text-emerald-400 drop-shadow-sm"
+                        fill="currentColor"
+                        fillOpacity={0.28}
+                        strokeWidth={1.85}
+                      />
                     </div>
                     <span className="text-xs font-medium text-white text-center">Sell item</span>
                   </button>
@@ -10720,29 +10688,28 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() =>
-                      handleMenuFeatureClick('profile', () => {
+                      handleMenuFeatureClick(() => {
                         setActiveOverlay('profile');
                       })
                     }
                     className="flex flex-col items-center justify-center gap-1.5 p-2 min-h-[44px] bg-transparent outline-none focus:outline-none transition-transform hover:scale-105 active:scale-95 cursor-pointer"
                   >
                     <div className="w-12 h-12 flex items-center justify-center">
-                      {emptiedMenuIcon !== 'profile' &&
-                        (effectiveSelfie ? (
-                          <img
-                            src={effectiveSelfie}
-                            alt="Profile selfie"
-                            referrerPolicy="no-referrer"
-                            className="w-9 h-9 rounded-full object-cover border-2 border-blue-400"
-                          />
-                        ) : (
-                          <UserIcon
-                            className="w-7 h-7 text-blue-400 drop-shadow-sm"
-                            fill="currentColor"
-                            fillOpacity={0.28}
-                            strokeWidth={1.85}
-                          />
-                        ))}
+                      {effectiveSelfie ? (
+                        <img
+                          src={effectiveSelfie}
+                          alt="Profile selfie"
+                          referrerPolicy="no-referrer"
+                          className="w-9 h-9 rounded-full object-cover border-2 border-blue-400"
+                        />
+                      ) : (
+                        <UserIcon
+                          className="w-7 h-7 text-blue-400 drop-shadow-sm"
+                          fill="currentColor"
+                          fillOpacity={0.28}
+                          strokeWidth={1.85}
+                        />
+                      )}
                     </div>
                     <span className="text-xs font-medium text-white text-center">Profile</span>
                   </button>
@@ -10750,7 +10717,7 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() =>
-                      handleMenuFeatureClick('seekers', () => {
+                      handleMenuFeatureClick(() => {
                         setActiveOverlay(null);
                         setShowSeekersFullScreen(true);
                       })
@@ -10758,9 +10725,7 @@ export default function App() {
                     className="flex flex-col items-center justify-center gap-1.5 p-2 min-h-[44px] bg-transparent outline-none focus:outline-none transition-transform hover:scale-105 active:scale-95 cursor-pointer"
                   >
                     <div className="w-12 h-12 flex items-center justify-center">
-                      {emptiedMenuIcon !== 'seekers' && (
-                        <SeekerLogo className="w-7 h-7 text-cyan-400 drop-shadow-sm" filled />
-                      )}
+                      <SeekerLogo className="w-7 h-7 text-cyan-400 drop-shadow-sm" filled />
                     </div>
                     <span className="text-xs font-medium text-white text-center">Seekers</span>
                   </button>
@@ -10768,7 +10733,7 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() =>
-                      handleMenuFeatureClick('history', () => {
+                      handleMenuFeatureClick(() => {
                         setHistoryFilter('all');
                         setActiveOverlay('history');
                       })
@@ -10776,14 +10741,12 @@ export default function App() {
                     className="flex flex-col items-center justify-center gap-1.5 p-2 min-h-[44px] bg-transparent outline-none focus:outline-none transition-transform hover:scale-105 active:scale-95 cursor-pointer"
                   >
                     <div className="w-12 h-12 flex items-center justify-center">
-                      {emptiedMenuIcon !== 'history' && (
-                        <History
-                          className="w-7 h-7 text-indigo-400 drop-shadow-sm"
-                          fill="currentColor"
-                          fillOpacity={0.24}
-                          strokeWidth={1.85}
-                        />
-                      )}
+                      <History
+                        className="w-7 h-7 text-indigo-400 drop-shadow-sm"
+                        fill="currentColor"
+                        fillOpacity={0.24}
+                        strokeWidth={1.85}
+                      />
                     </div>
                     <span className="text-xs font-medium text-white text-center">History</span>
                   </button>
@@ -10791,7 +10754,7 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() =>
-                      handleMenuFeatureClick('chat', () => {
+                      handleMenuFeatureClick(() => {
                         setActiveOverlay(null);
                         setActiveBuyChatRequestId(null);
                         setContactSearchQuery('');
@@ -10802,20 +10765,16 @@ export default function App() {
                     className="relative flex flex-col items-center justify-center gap-1.5 p-2 min-h-[44px] bg-transparent outline-none focus:outline-none transition-transform hover:scale-105 active:scale-95 cursor-pointer"
                   >
                     <div className="relative w-12 h-12 flex items-center justify-center">
-                      {emptiedMenuIcon !== 'chat' && (
-                        <>
-                          <MessageCircle
-                            className="w-7 h-7 text-sky-400 drop-shadow-sm"
-                            fill="currentColor"
-                            fillOpacity={0.28}
-                            strokeWidth={1.85}
-                          />
-                          {pendingIncomingBuyRequests.length > 0 && (
-                            <span className="absolute top-0.5 right-0.5 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-500 text-white text-[10px] font-bold flex items-center justify-center border border-white/70">
-                              {pendingIncomingBuyRequests.length}
-                            </span>
-                          )}
-                        </>
+                      <MessageCircle
+                        className="w-7 h-7 text-sky-400 drop-shadow-sm"
+                        fill="currentColor"
+                        fillOpacity={0.28}
+                        strokeWidth={1.85}
+                      />
+                      {pendingIncomingBuyRequests.length > 0 && (
+                        <span className="absolute top-0.5 right-0.5 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-500 text-white text-[10px] font-bold flex items-center justify-center border border-white/70">
+                          {pendingIncomingBuyRequests.length}
+                        </span>
                       )}
                     </div>
                     <span className="text-xs font-medium text-white text-center">Chat</span>
@@ -10824,21 +10783,19 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() =>
-                      handleMenuFeatureClick('settings', () => {
+                      handleMenuFeatureClick(() => {
                         setActiveOverlay('settings');
                       })
                     }
                     className="col-start-2 flex flex-col items-center justify-center gap-1.5 p-2 min-h-[44px] bg-transparent outline-none focus:outline-none transition-transform hover:scale-105 active:scale-95 cursor-pointer"
                   >
                     <div className="w-12 h-12 flex items-center justify-center">
-                      {emptiedMenuIcon !== 'settings' && (
-                        <Settings
-                          className="w-7 h-7 text-amber-400 drop-shadow-sm"
-                          fill="currentColor"
-                          fillOpacity={0.26}
-                          strokeWidth={1.85}
-                        />
-                      )}
+                      <Settings
+                        className="w-7 h-7 text-amber-400 drop-shadow-sm"
+                        fill="currentColor"
+                        fillOpacity={0.26}
+                        strokeWidth={1.85}
+                      />
                     </div>
                     <span className="text-xs font-medium text-white text-center">Settings</span>
                   </button>
