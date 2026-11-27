@@ -1,0 +1,1746 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidPost(data) {
+      return data.keys().hasAll([
+          'authorId',
+          'authorName',
+          'description',
+          'locationName',
+          'lat',
+          'lng',
+          'experiencesNeeded',
+          'budget',
+          'eventDate',
+          'eventTime',
+          'status',
+          'assignedUserId',
+          'assignedUserName',
+          'rating',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'authorId',
+          'authorName',
+          'description',
+          'locationName',
+          'lat',
+          'lng',
+          'experiencesNeeded',
+          'budget',
+          'eventDate',
+          'eventTime',
+          'status',
+          'assignedUserId',
+          'assignedUserName',
+          'rating',
+          'authorPhotoUrl',
+          'assignedUserPhotoUrl',
+          'assignedUserLat',
+          'assignedUserLng',
+          'assignedUserUpdatedAt',
+          'createdAt'
+        ])
+        && (!('authorPhotoUrl' in data) || (
+          data.authorPhotoUrl is string
+          && data.authorPhotoUrl.size() <= 500
+          && (data.authorPhotoUrl == '' || data.authorPhotoUrl.matches('^https://.*'))
+        ))
+        && (!('assignedUserPhotoUrl' in data) || (
+          data.assignedUserPhotoUrl is string
+          && data.assignedUserPhotoUrl.size() <= 500
+          && (data.assignedUserPhotoUrl == '' || data.assignedUserPhotoUrl.matches('^https://.*'))
+        ))
+        && (!('assignedUserLat' in data) || (
+          data.assignedUserLat is number
+          && data.assignedUserLat >= -90
+          && data.assignedUserLat <= 90
+        ))
+        && (!('assignedUserLng' in data) || (
+          data.assignedUserLng is number
+          && data.assignedUserLng >= -180
+          && data.assignedUserLng <= 180
+        ))
+        && (!('assignedUserUpdatedAt' in data) || data.assignedUserUpdatedAt is timestamp)
+        && data.authorId is string
+        && data.authorId.size() >= 1
+        && data.authorId.size() <= 128
+        && data.authorName is string
+        && data.authorName.size() >= 1
+        && data.authorName.size() <= 80
+        && data.description is string
+        && data.description.size() >= 1
+        && data.description.size() <= 1000
+        && data.locationName is string
+        && data.locationName.size() >= 1
+        && data.locationName.size() <= 200
+        && data.lat is number
+        && data.lat >= -90
+        && data.lat <= 90
+        && data.lng is number
+        && data.lng >= -180
+        && data.lng <= 180
+        && data.experiencesNeeded is string
+        && data.experiencesNeeded.size() >= 1
+        && data.experiencesNeeded.size() <= 300
+        && data.budget is string
+        && data.budget.size() >= 1
+        && data.budget.size() <= 60
+        && data.eventDate is string
+        && data.eventDate.size() == 10
+        && data.eventDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && data.eventTime is string
+        && data.eventTime.size() == 5
+        && data.eventTime.matches('^[0-9]{2}:[0-9]{2}$')
+        && data.status is string
+        && data.status in ['live', 'in_progress', 'completed']
+        && data.assignedUserId is string
+        && data.assignedUserId.size() <= 128
+        && data.assignedUserName is string
+        && data.assignedUserName.size() <= 80
+        && data.rating is number
+        && data.rating >= 0
+        && data.rating <= 5
+        && data.createdAt is timestamp;
+    }
+
+    function isValidApplication(data) {
+      return data.keys().hasAll([
+          'postId',
+          'postAuthorId',
+          'applicantId',
+          'applicantName',
+          'status',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'postId',
+          'postAuthorId',
+          'applicantId',
+          'applicantName',
+          'applicantPhotoUrl',
+          'status',
+          'createdAt'
+        ])
+        && (!('applicantPhotoUrl' in data) || (
+          data.applicantPhotoUrl is string
+          && data.applicantPhotoUrl.size() <= 500
+          && (data.applicantPhotoUrl == '' || data.applicantPhotoUrl.matches('^https://.*'))
+        ))
+        && data.postId is string
+        && data.postId.size() >= 1
+        && data.postId.size() <= 128
+        && isValidId(data.postId)
+        && data.postAuthorId is string
+        && data.postAuthorId.size() >= 1
+        && data.postAuthorId.size() <= 128
+        && data.applicantId is string
+        && data.applicantId.size() >= 1
+        && data.applicantId.size() <= 128
+        && data.applicantName is string
+        && data.applicantName.size() >= 1
+        && data.applicantName.size() <= 80
+        && data.status is string
+        && data.status in ['pending', 'accepted', 'rejected']
+        && data.createdAt is timestamp;
+    }
+
+    function isValidRating(data) {
+      return data.keys().hasAll([
+          'postId',
+          'fromUserId',
+          'fromUserName',
+          'toUserId',
+          'stars',
+          'comment',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'postId',
+          'fromUserId',
+          'fromUserName',
+          'toUserId',
+          'stars',
+          'comment',
+          'createdAt'
+        ])
+        && data.postId is string
+        && data.postId.size() >= 1
+        && data.postId.size() <= 128
+        && isValidId(data.postId)
+        && data.fromUserId is string
+        && data.fromUserId.size() >= 1
+        && data.fromUserId.size() <= 128
+        && data.fromUserName is string
+        && data.fromUserName.size() >= 1
+        && data.fromUserName.size() <= 80
+        && data.toUserId is string
+        && data.toUserId.size() >= 1
+        && data.toUserId.size() <= 128
+        && data.stars is int
+        && data.stars >= 1
+        && data.stars <= 5
+        && data.comment is string
+        && data.comment.size() <= 300
+        && data.createdAt is timestamp;
+    }
+
+    function isValidListing(data) {
+      return data.keys().hasAll([
+          'sellerId',
+          'sellerName',
+          'title',
+          'price',
+          'details',
+          'locationName',
+          'lat',
+          'lng',
+          'status',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'sellerId',
+          'sellerName',
+          'sellerPhotoUrl',
+          'imageUrls',
+          'title',
+          'price',
+          'details',
+          'locationName',
+          'lat',
+          'lng',
+          'status',
+          'buyerId',
+          'buyerName',
+          'buyerPhotoUrl',
+          'soldAt',
+          'createdAt'
+        ])
+        && (!('sellerPhotoUrl' in data) || (
+          data.sellerPhotoUrl is string
+          && data.sellerPhotoUrl.size() <= 500
+          && (data.sellerPhotoUrl == '' || data.sellerPhotoUrl.matches('^https://.*'))
+        ))
+        && (!('imageUrls' in data) || (
+          data.imageUrls is list
+          && data.imageUrls.size() <= 4
+          && (
+            data.imageUrls.size() == 0
+            || (
+              data.imageUrls[0] is string
+              && data.imageUrls[0].size() >= 1
+              && data.imageUrls[0].size() <= 200000
+              && (
+                data.imageUrls[0].matches('^https://.*')
+                || data.imageUrls[0].matches('^data:image/(jpeg|png|webp);base64,.*')
+              )
+            )
+          )
+        ))
+        && (!('buyerId' in data) || (
+          data.buyerId is string
+          && data.buyerId.size() <= 128
+        ))
+        && (!('buyerName' in data) || (
+          data.buyerName is string
+          && data.buyerName.size() <= 80
+        ))
+        && (!('buyerPhotoUrl' in data) || (
+          data.buyerPhotoUrl is string
+          && data.buyerPhotoUrl.size() <= 500
+          && (data.buyerPhotoUrl == '' || data.buyerPhotoUrl.matches('^https://.*'))
+        ))
+        && (!('soldAt' in data) || data.soldAt is timestamp)
+        && data.sellerId is string
+        && data.sellerId.size() >= 1
+        && data.sellerId.size() <= 128
+        && data.sellerName is string
+        && data.sellerName.size() >= 1
+        && data.sellerName.size() <= 80
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 120
+        && data.price is string
+        && data.price.size() >= 1
+        && data.price.size() <= 40
+        && data.details is string
+        && data.details.size() <= 600
+        && data.locationName is string
+        && data.locationName.size() >= 1
+        && data.locationName.size() <= 200
+        && data.lat is number
+        && data.lat >= -90
+        && data.lat <= 90
+        && data.lng is number
+        && data.lng >= -180
+        && data.lng <= 180
+        && data.status is string
+        && data.status in ['live', 'sold']
+        && data.createdAt is timestamp;
+    }
+
+    function isValidListingViewing(data) {
+      return data.keys().hasAll([
+          'listingId',
+          'listingTitle',
+          'sellerId',
+          'sellerName',
+          'buyerId',
+          'buyerName',
+          'viewDate',
+          'viewTime',
+          'note',
+          'status',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'listingId',
+          'listingTitle',
+          'sellerId',
+          'sellerName',
+          'buyerId',
+          'buyerName',
+          'buyerPhotoUrl',
+          'viewDate',
+          'viewTime',
+          'note',
+          'status',
+          'createdAt'
+        ])
+        && (!('buyerPhotoUrl' in data) || (
+          data.buyerPhotoUrl is string
+          && data.buyerPhotoUrl.size() <= 500
+          && (data.buyerPhotoUrl == '' || data.buyerPhotoUrl.matches('^https://.*'))
+        ))
+        && data.listingId is string
+        && data.listingId.size() >= 1
+        && data.listingId.size() <= 128
+        && isValidId(data.listingId)
+        && data.listingTitle is string
+        && data.listingTitle.size() >= 1
+        && data.listingTitle.size() <= 120
+        && data.sellerId is string
+        && data.sellerId.size() >= 1
+        && data.sellerId.size() <= 128
+        && data.sellerName is string
+        && data.sellerName.size() >= 1
+        && data.sellerName.size() <= 80
+        && data.buyerId is string
+        && data.buyerId.size() >= 1
+        && data.buyerId.size() <= 128
+        && data.buyerName is string
+        && data.buyerName.size() >= 1
+        && data.buyerName.size() <= 80
+        && data.viewDate is string
+        && data.viewDate.size() == 10
+        && data.viewDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && data.viewTime is string
+        && data.viewTime.size() == 5
+        && data.viewTime.matches('^[0-9]{2}:[0-9]{2}$')
+        && data.note is string
+        && data.note.size() <= 300
+        && data.status is string
+        && data.status in ['pending', 'confirmed', 'declined']
+        && data.createdAt is timestamp;
+    }
+
+    function isValidListingBuyRequest(data) {
+      return data.keys().hasAll([
+          'listingId',
+          'listingTitle',
+          'price',
+          'sellerId',
+          'sellerName',
+          'buyerId',
+          'buyerName',
+          'note',
+          'status',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'listingId',
+          'listingTitle',
+          'price',
+          'sellerId',
+          'sellerName',
+          'buyerId',
+          'buyerName',
+          'buyerPhotoUrl',
+          'note',
+          'status',
+          'sellerTyping',
+          'sellerTypingAt',
+          'buyerTyping',
+          'buyerTypingAt',
+          'createdAt'
+        ])
+        && (!('buyerPhotoUrl' in data) || (
+          data.buyerPhotoUrl is string
+          && data.buyerPhotoUrl.size() <= 500
+          && (data.buyerPhotoUrl == '' || data.buyerPhotoUrl.matches('^https://.*'))
+        ))
+        && (!('sellerTyping' in data) || data.sellerTyping is bool)
+        && (!('sellerTypingAt' in data) || data.sellerTypingAt is timestamp)
+        && (!('buyerTyping' in data) || data.buyerTyping is bool)
+        && (!('buyerTypingAt' in data) || data.buyerTypingAt is timestamp)
+        && data.listingId is string
+        && data.listingId.size() >= 1
+        && data.listingId.size() <= 128
+        && isValidId(data.listingId)
+        && data.listingTitle is string
+        && data.listingTitle.size() >= 1
+        && data.listingTitle.size() <= 120
+        && data.price is string
+        && data.price.size() >= 1
+        && data.price.size() <= 40
+        && data.sellerId is string
+        && data.sellerId.size() >= 1
+        && data.sellerId.size() <= 128
+        && data.sellerName is string
+        && data.sellerName.size() >= 1
+        && data.sellerName.size() <= 80
+        && data.buyerId is string
+        && data.buyerId.size() >= 1
+        && data.buyerId.size() <= 128
+        && data.buyerName is string
+        && data.buyerName.size() >= 1
+        && data.buyerName.size() <= 80
+        && data.note is string
+        && data.note.size() <= 300
+        && data.status is string
+        && data.status in ['pending', 'accepted', 'declined']
+        && data.createdAt is timestamp;
+    }
+
+    function isValidListingBuyMessage(data) {
+      return data.keys().hasAll([
+          'requestId',
+          'listingId',
+          'sellerId',
+          'buyerId',
+          'senderId',
+          'senderName',
+          'senderRole',
+          'text',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'requestId',
+          'listingId',
+          'sellerId',
+          'buyerId',
+          'senderId',
+          'senderName',
+          'senderRole',
+          'senderPhotoUrl',
+          'text',
+          'receivedByRecipient',
+          'receivedAt',
+          'createdAt'
+        ])
+        && (!('senderPhotoUrl' in data) || (
+          data.senderPhotoUrl is string
+          && data.senderPhotoUrl.size() <= 500
+          && (data.senderPhotoUrl == '' || data.senderPhotoUrl.matches('^https://.*'))
+        ))
+        && (!('receivedByRecipient' in data) || data.receivedByRecipient is bool)
+        && (!('receivedAt' in data) || data.receivedAt is timestamp)
+        && data.requestId is string
+        && data.requestId.size() >= 1
+        && data.requestId.size() <= 128
+        && isValidId(data.requestId)
+        && data.listingId is string
+        && data.listingId.size() >= 1
+        && data.listingId.size() <= 128
+        && isValidId(data.listingId)
+        && data.sellerId is string
+        && data.sellerId.size() >= 1
+        && data.sellerId.size() <= 128
+        && data.buyerId is string
+        && data.buyerId.size() >= 1
+        && data.buyerId.size() <= 128
+        && data.senderId is string
+        && data.senderId.size() >= 1
+        && data.senderId.size() <= 128
+        && data.senderName is string
+        && data.senderName.size() >= 1
+        && data.senderName.size() <= 80
+        && data.senderRole is string
+        && data.senderRole in ['seller', 'buyer']
+        && data.text is string
+        && data.text.size() >= 1
+        && data.text.size() <= 500
+        && data.createdAt is timestamp;
+    }
+
+    function isValidItemOrder(data) {
+      return data.keys().hasAll([
+          'listingId',
+          'listingTitle',
+          'price',
+          'sellerId',
+          'sellerName',
+          'buyerId',
+          'buyerName',
+          'locationName',
+          'lat',
+          'lng',
+          'status',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'listingId',
+          'listingTitle',
+          'price',
+          'sellerId',
+          'sellerName',
+          'buyerId',
+          'buyerName',
+          'buyerPhotoUrl',
+          'locationName',
+          'lat',
+          'lng',
+          'status',
+          'createdAt'
+        ])
+        && (!('buyerPhotoUrl' in data) || (
+          data.buyerPhotoUrl is string
+          && data.buyerPhotoUrl.size() <= 500
+          && (data.buyerPhotoUrl == '' || data.buyerPhotoUrl.matches('^https://.*'))
+        ))
+        && data.listingId is string
+        && data.listingId.size() >= 1
+        && data.listingId.size() <= 128
+        && isValidId(data.listingId)
+        && data.listingTitle is string
+        && data.listingTitle.size() >= 1
+        && data.listingTitle.size() <= 120
+        && data.price is string
+        && data.price.size() >= 1
+        && data.price.size() <= 40
+        && data.sellerId is string
+        && data.sellerId.size() >= 1
+        && data.sellerId.size() <= 128
+        && data.sellerName is string
+        && data.sellerName.size() >= 1
+        && data.sellerName.size() <= 80
+        && data.buyerId is string
+        && data.buyerId.size() >= 1
+        && data.buyerId.size() <= 128
+        && data.buyerName is string
+        && data.buyerName.size() >= 1
+        && data.buyerName.size() <= 80
+        && data.locationName is string
+        && data.locationName.size() >= 1
+        && data.locationName.size() <= 200
+        && data.lat is number
+        && data.lat >= -90
+        && data.lat <= 90
+        && data.lng is number
+        && data.lng >= -180
+        && data.lng <= 180
+        && data.status is string
+        && data.status == 'purchased'
+        && data.createdAt is timestamp;
+    }
+
+    function isValidTenant(data) {
+      return data.keys().hasAll([
+          'ownerId',
+          'ownerName',
+          'referralCode',
+          'tenantSubProfit',
+          'userSubProfit',
+          'totalProfit',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'ownerName',
+          'referralCode',
+          'tenantSubProfit',
+          'userSubProfit',
+          'totalProfit',
+          'createdAt'
+        ])
+        && data.ownerId is string
+        && data.ownerId.size() >= 1
+        && data.ownerId.size() <= 128
+        && data.ownerName is string
+        && data.ownerName.size() >= 1
+        && data.ownerName.size() <= 80
+        && data.referralCode is string
+        && data.referralCode.size() >= 1
+        && data.referralCode.size() <= 128
+        && isValidId(data.referralCode)
+        && data.tenantSubProfit is number
+        && data.tenantSubProfit >= 0
+        && data.userSubProfit is number
+        && data.userSubProfit >= 0
+        && data.totalProfit is number
+        && data.totalProfit >= 0
+        && data.createdAt is timestamp;
+    }
+
+    function isValidReferral(data) {
+      return data.keys().hasAll([
+          'referrerId',
+          'referredUserId',
+          'referredUserName',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'referrerId',
+          'referredUserId',
+          'referredUserName',
+          'referredUserPhotoUrl',
+          'createdAt'
+        ])
+        && (!('referredUserPhotoUrl' in data) || (
+          data.referredUserPhotoUrl is string
+          && data.referredUserPhotoUrl.size() <= 500
+          && (data.referredUserPhotoUrl == '' || data.referredUserPhotoUrl.matches('^https://.*'))
+        ))
+        && data.referrerId is string
+        && data.referrerId.size() >= 1
+        && data.referrerId.size() <= 128
+        && isValidId(data.referrerId)
+        && data.referredUserId is string
+        && data.referredUserId.size() >= 1
+        && data.referredUserId.size() <= 128
+        && data.referredUserName is string
+        && data.referredUserName.size() >= 1
+        && data.referredUserName.size() <= 80
+        && data.createdAt is timestamp;
+    }
+
+    function isValidService(data) {
+      return data.keys().hasAll([
+          'providerId',
+          'providerName',
+          'title',
+          'skills',
+          'rate',
+          'locationName',
+          'lat',
+          'lng',
+          'status',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'providerId',
+          'providerName',
+          'providerPhotoUrl',
+          'title',
+          'skills',
+          'rate',
+          'locationName',
+          'lat',
+          'lng',
+          'status',
+          'hiredByUserId',
+          'hiredByUserName',
+          'hiredByUserPhotoUrl',
+          'hirerLat',
+          'hirerLng',
+          'providerLat',
+          'providerLng',
+          'providerUpdatedAt',
+          'rating',
+          'customStatus',
+          'createdAt'
+        ])
+        && (!('customStatus' in data) || (
+          data.customStatus is string
+          && data.customStatus.size() <= 60
+        ))
+        && (!('providerPhotoUrl' in data) || (
+          data.providerPhotoUrl is string
+          && data.providerPhotoUrl.size() <= 500
+          && (data.providerPhotoUrl == '' || data.providerPhotoUrl.matches('^https://.*'))
+        ))
+        && (!('hiredByUserId' in data) || (
+          data.hiredByUserId is string
+          && data.hiredByUserId.size() <= 128
+        ))
+        && (!('hiredByUserName' in data) || (
+          data.hiredByUserName is string
+          && data.hiredByUserName.size() <= 80
+        ))
+        && (!('hiredByUserPhotoUrl' in data) || (
+          data.hiredByUserPhotoUrl is string
+          && data.hiredByUserPhotoUrl.size() <= 500
+          && (data.hiredByUserPhotoUrl == '' || data.hiredByUserPhotoUrl.matches('^https://.*'))
+        ))
+        && (!('hirerLat' in data) || (
+          data.hirerLat is number
+          && data.hirerLat >= -90
+          && data.hirerLat <= 90
+        ))
+        && (!('hirerLng' in data) || (
+          data.hirerLng is number
+          && data.hirerLng >= -180
+          && data.hirerLng <= 180
+        ))
+        && (!('providerLat' in data) || (
+          data.providerLat is number
+          && data.providerLat >= -90
+          && data.providerLat <= 90
+        ))
+        && (!('providerLng' in data) || (
+          data.providerLng is number
+          && data.providerLng >= -180
+          && data.providerLng <= 180
+        ))
+        && (!('providerUpdatedAt' in data) || data.providerUpdatedAt is timestamp)
+        && (!('rating' in data) || (
+          data.rating is number
+          && data.rating >= 0
+          && data.rating <= 5
+        ))
+        && data.providerId is string
+        && data.providerId.size() >= 1
+        && data.providerId.size() <= 128
+        && data.providerName is string
+        && data.providerName.size() >= 1
+        && data.providerName.size() <= 80
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 100
+        && data.skills is string
+        && data.skills.size() >= 1
+        && data.skills.size() <= 300
+        && data.rate is string
+        && data.rate.size() >= 1
+        && data.rate.size() <= 40
+        && data.locationName is string
+        && data.locationName.size() >= 1
+        && data.locationName.size() <= 200
+        && data.lat is number
+        && data.lat >= -90
+        && data.lat <= 90
+        && data.lng is number
+        && data.lng >= -180
+        && data.lng <= 180
+        && data.status is string
+        && data.status in ['available', 'paused', 'in_progress', 'completed']
+        && data.createdAt is timestamp;
+    }
+
+    function isValidServiceHireRequest(data) {
+      return data.keys().hasAll([
+          'serviceId',
+          'serviceTitle',
+          'rate',
+          'providerId',
+          'providerName',
+          'hirerId',
+          'hirerName',
+          'hireDate',
+          'hireTime',
+          'note',
+          'status',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'serviceId',
+          'serviceTitle',
+          'rate',
+          'providerId',
+          'providerName',
+          'hirerId',
+          'hirerName',
+          'hirerPhotoUrl',
+          'hirerLat',
+          'hirerLng',
+          'hireDate',
+          'hireTime',
+          'note',
+          'status',
+          'createdAt'
+        ])
+        && (!('hirerPhotoUrl' in data) || (
+          data.hirerPhotoUrl is string
+          && data.hirerPhotoUrl.size() <= 500
+          && (data.hirerPhotoUrl == '' || data.hirerPhotoUrl.matches('^https://.*'))
+        ))
+        && (!('hirerLat' in data) || (
+          data.hirerLat is number
+          && data.hirerLat >= -90
+          && data.hirerLat <= 90
+        ))
+        && (!('hirerLng' in data) || (
+          data.hirerLng is number
+          && data.hirerLng >= -180
+          && data.hirerLng <= 180
+        ))
+        && data.serviceId is string
+        && data.serviceId.size() >= 1
+        && data.serviceId.size() <= 128
+        && isValidId(data.serviceId)
+        && data.serviceTitle is string
+        && data.serviceTitle.size() >= 1
+        && data.serviceTitle.size() <= 100
+        && data.rate is string
+        && data.rate.size() >= 1
+        && data.rate.size() <= 40
+        && data.providerId is string
+        && data.providerId.size() >= 1
+        && data.providerId.size() <= 128
+        && data.providerName is string
+        && data.providerName.size() >= 1
+        && data.providerName.size() <= 80
+        && data.hirerId is string
+        && data.hirerId.size() >= 1
+        && data.hirerId.size() <= 128
+        && data.hirerName is string
+        && data.hirerName.size() >= 1
+        && data.hirerName.size() <= 80
+        && data.hireDate is string
+        && data.hireDate.size() == 10
+        && data.hireDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && data.hireTime is string
+        && data.hireTime.size() == 5
+        && data.hireTime.matches('^[0-9]{2}:[0-9]{2}$')
+        && data.note is string
+        && data.note.size() <= 300
+        && data.status is string
+        && data.status in ['pending', 'accepted', 'declined', 'completed']
+        && data.createdAt is timestamp;
+    }
+
+    function isValidServiceRating(data) {
+      return data.keys().hasAll([
+          'serviceId',
+          'fromUserId',
+          'fromUserName',
+          'toUserId',
+          'stars',
+          'comment',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'serviceId',
+          'fromUserId',
+          'fromUserName',
+          'toUserId',
+          'stars',
+          'comment',
+          'createdAt'
+        ])
+        && data.serviceId is string
+        && data.serviceId.size() >= 1
+        && data.serviceId.size() <= 128
+        && isValidId(data.serviceId)
+        && data.fromUserId is string
+        && data.fromUserId.size() >= 1
+        && data.fromUserId.size() <= 128
+        && data.fromUserName is string
+        && data.fromUserName.size() >= 1
+        && data.fromUserName.size() <= 80
+        && data.toUserId is string
+        && data.toUserId.size() >= 1
+        && data.toUserId.size() <= 128
+        && data.stars is int
+        && data.stars >= 1
+        && data.stars <= 5
+        && data.comment is string
+        && data.comment.size() <= 300
+        && data.createdAt is timestamp;
+    }
+
+    match /posts/{postId} {
+      allow get: if isValidId(postId) && (
+        existing().status == 'live'
+        || (isSignedIn() && (existing().authorId == request.auth.uid || existing().assignedUserId == request.auth.uid))
+      );
+      allow list: if existing().status == 'live'
+        || (isSignedIn() && (existing().authorId == request.auth.uid || existing().assignedUserId == request.auth.uid));
+      allow create: if isVerifiedUser()
+        && isValidId(postId)
+        && isValidPost(incoming())
+        && incoming().authorId == request.auth.uid
+        && incoming().status == 'live'
+        && incoming().assignedUserId == ''
+        && incoming().assignedUserName == ''
+        && incoming().rating == 0
+        && incoming().createdAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(postId)
+        && isValidPost(incoming())
+        && existing().status != 'completed'
+        && incoming().authorId == existing().authorId
+        && incoming().createdAt == existing().createdAt
+        && (
+          // Tier 1: Post owner actions
+          (
+            existing().authorId == request.auth.uid
+            && (
+              // Action 1: Accept an applicant -> move from live to in_progress
+              (
+                existing().status == 'live'
+                && incoming().status == 'in_progress'
+                && incoming().assignedUserId != ''
+                && incoming().assignedUserId != request.auth.uid
+                && incoming().assignedUserName != ''
+                && (!('authorPhotoUrl' in incoming()) || incoming().authorPhotoUrl == '' || ('authorPhotoUrl' in existing() && incoming().authorPhotoUrl == existing().authorPhotoUrl))
+                && (
+                  ('rating' in existing() && existing().rating is number && incoming().rating == existing().rating)
+                  || ((!('rating' in existing()) || !(existing().rating is number)) && incoming().rating == 0)
+                )
+                && (!('assignedUserLat' in incoming()) || ('assignedUserLat' in existing() && incoming().assignedUserLat == existing().assignedUserLat))
+                && (!('assignedUserLng' in incoming()) || ('assignedUserLng' in existing() && incoming().assignedUserLng == existing().assignedUserLng))
+                && (!('assignedUserUpdatedAt' in incoming()) || ('assignedUserUpdatedAt' in existing() && incoming().assignedUserUpdatedAt == existing().assignedUserUpdatedAt))
+                && incoming().diff(existing()).affectedKeys().hasOnly([
+                  'status',
+                  'assignedUserId',
+                  'assignedUserName',
+                  'assignedUserPhotoUrl',
+                  'authorPhotoUrl',
+                  'rating',
+                  'assignedUserLat',
+                  'assignedUserLng',
+                  'assignedUserUpdatedAt'
+                ])
+              )
+              ||
+              // Action 2: Mark post completed and rate assigned user atomically
+              (
+                existing().status == 'in_progress'
+                && incoming().status == 'completed'
+                && incoming().rating is int
+                && incoming().rating >= 1
+                && incoming().rating <= 5
+                && (!('authorPhotoUrl' in incoming()) || incoming().authorPhotoUrl == '' || ('authorPhotoUrl' in existing() && incoming().authorPhotoUrl == existing().authorPhotoUrl))
+                && (!('assignedUserPhotoUrl' in incoming()) || incoming().assignedUserPhotoUrl == '' || ('assignedUserPhotoUrl' in existing() && incoming().assignedUserPhotoUrl == existing().assignedUserPhotoUrl))
+                && incoming().diff(existing()).affectedKeys().hasOnly([
+                  'status',
+                  'rating',
+                  'authorPhotoUrl',
+                  'assignedUserPhotoUrl'
+                ])
+                && existsAfter(/databases/$(database)/documents/ratings/$(postId))
+              )
+            )
+          )
+          ||
+          // Tier 2: Accepted applicant shares live en-route coordinates to post owner
+          (
+            existing().assignedUserId == request.auth.uid
+            && existing().status == 'in_progress'
+            && incoming().assignedUserId == existing().assignedUserId
+            && incoming().status == existing().status
+            && incoming().assignedUserLat is number
+            && incoming().assignedUserLat >= -90
+            && incoming().assignedUserLat <= 90
+            && incoming().assignedUserLng is number
+            && incoming().assignedUserLng >= -180
+            && incoming().assignedUserLng <= 180
+            && incoming().assignedUserUpdatedAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly(['assignedUserLat', 'assignedUserLng', 'assignedUserUpdatedAt'])
+          )
+        );
+      allow delete: if isVerifiedUser()
+        && isValidId(postId)
+        && existing().authorId == request.auth.uid
+        && existing().status == 'live';
+    }
+
+    match /applications/{applicationId} {
+      allow get: if isSignedIn()
+        && isValidId(applicationId)
+        && (existing().applicantId == request.auth.uid || existing().postAuthorId == request.auth.uid);
+      allow list: if isSignedIn()
+        && (existing().applicantId == request.auth.uid || existing().postAuthorId == request.auth.uid);
+      allow create: if isVerifiedUser()
+        && isValidId(applicationId)
+        && isValidApplication(incoming())
+        && incoming().applicantId == request.auth.uid
+        && incoming().postAuthorId != request.auth.uid
+        && applicationId == incoming().postId + '_' + request.auth.uid
+        && incoming().status == 'pending'
+        && incoming().createdAt == request.time
+        && exists(/databases/$(database)/documents/posts/$(incoming().postId))
+        && get(/databases/$(database)/documents/posts/$(incoming().postId)).data.status == 'live'
+        && get(/databases/$(database)/documents/posts/$(incoming().postId)).data.authorId == incoming().postAuthorId;
+      allow update: if isVerifiedUser()
+        && isValidId(applicationId)
+        && isValidApplication(incoming())
+        && incoming().postId == existing().postId
+        && incoming().postAuthorId == existing().postAuthorId
+        && incoming().applicantId == existing().applicantId
+        && (
+          // Tier 1: Post owner accepts or rejects a pending application
+          (
+            existing().postAuthorId == request.auth.uid
+            && existing().status == 'pending'
+            && incoming().applicantName == existing().applicantName
+            && incoming().createdAt == existing().createdAt
+            && incoming().status in ['accepted', 'rejected']
+            && (!('applicantPhotoUrl' in incoming()) || incoming().applicantPhotoUrl == '' || ('applicantPhotoUrl' in existing() && incoming().applicantPhotoUrl == existing().applicantPhotoUrl))
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'applicantPhotoUrl'])
+          )
+          ||
+          // Tier 2: Rejected applicant re-applies while the post is still live
+          (
+            existing().applicantId == request.auth.uid
+            && existing().status == 'rejected'
+            && incoming().status == 'pending'
+            && incoming().createdAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'applicantName', 'applicantPhotoUrl', 'createdAt'])
+            && exists(/databases/$(database)/documents/posts/$(existing().postId))
+            && get(/databases/$(database)/documents/posts/$(existing().postId)).data.status == 'live'
+          )
+        );
+      allow delete: if isVerifiedUser()
+        && isValidId(applicationId)
+        && existing().applicantId == request.auth.uid
+        && existing().status in ['pending', 'rejected'];
+    }
+
+    match /ratings/{ratingId} {
+      allow get: if isSignedIn()
+        && isValidId(ratingId)
+        && (existing().toUserId == request.auth.uid || existing().fromUserId == request.auth.uid);
+      allow list: if isSignedIn()
+        && (existing().toUserId == request.auth.uid || existing().fromUserId == request.auth.uid);
+      allow create: if isVerifiedUser()
+        && isValidId(ratingId)
+        && isValidRating(incoming())
+        && ratingId == incoming().postId
+        && incoming().fromUserId == request.auth.uid
+        && incoming().toUserId != request.auth.uid
+        && incoming().createdAt == request.time
+        && exists(/databases/$(database)/documents/posts/$(incoming().postId))
+        && get(/databases/$(database)/documents/posts/$(incoming().postId)).data.authorId == request.auth.uid
+        && get(/databases/$(database)/documents/posts/$(incoming().postId)).data.status == 'in_progress'
+        && get(/databases/$(database)/documents/posts/$(incoming().postId)).data.assignedUserId == incoming().toUserId
+        && getAfter(/databases/$(database)/documents/posts/$(incoming().postId)).data.status == 'completed'
+        && getAfter(/databases/$(database)/documents/posts/$(incoming().postId)).data.rating == incoming().stars;
+      allow update: if false;
+      allow delete: if false;
+    }
+
+    match /listings/{listingId} {
+      allow get: if isValidId(listingId) && (
+        existing().status == 'live'
+        || (isSignedIn() && (existing().sellerId == request.auth.uid || existing().buyerId == request.auth.uid))
+      );
+      allow list: if existing().status == 'live'
+        || (isSignedIn() && (existing().sellerId == request.auth.uid || existing().buyerId == request.auth.uid));
+      allow create: if isVerifiedUser()
+        && isValidId(listingId)
+        && isValidListing(incoming())
+        && incoming().sellerId == request.auth.uid
+        && incoming().status == 'live'
+        && (!('buyerId' in incoming()) || incoming().buyerId == '')
+        && (!('buyerName' in incoming()) || incoming().buyerName == '')
+        && incoming().createdAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(listingId)
+        && isValidListing(incoming())
+        && existing().status == 'live'
+        && incoming().sellerId == existing().sellerId
+        && incoming().createdAt == existing().createdAt
+        && (
+          // Tier 1: Seller edits live item details
+          (
+            existing().sellerId == request.auth.uid
+            && incoming().status == existing().status
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'title',
+              'price',
+              'details',
+              'locationName',
+              'lat',
+              'lng',
+              'imageUrls'
+            ])
+          )
+          ||
+          // Tier 2: Seller accepts a pending buy applicant atomically with itemOrders/{listingId} and listingBuyRequests/{listingId}_{buyerId}
+          (
+            existing().sellerId == request.auth.uid
+            && incoming().status == 'sold'
+            && incoming().buyerId != ''
+            && incoming().buyerId != request.auth.uid
+            && incoming().buyerName != ''
+            && incoming().soldAt == request.time
+            && (!('sellerPhotoUrl' in incoming()) || incoming().sellerPhotoUrl == '' || ('sellerPhotoUrl' in existing() && incoming().sellerPhotoUrl == existing().sellerPhotoUrl))
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status',
+              'buyerId',
+              'buyerName',
+              'buyerPhotoUrl',
+              'sellerPhotoUrl',
+              'soldAt'
+            ])
+            && exists(/databases/$(database)/documents/listingBuyRequests/$(listingId + '_' + incoming().buyerId))
+            && get(/databases/$(database)/documents/listingBuyRequests/$(listingId + '_' + incoming().buyerId)).data.status == 'pending'
+            && getAfter(/databases/$(database)/documents/listingBuyRequests/$(listingId + '_' + incoming().buyerId)).data.status == 'accepted'
+            && existsAfter(/databases/$(database)/documents/itemOrders/$(listingId))
+          )
+        );
+      allow delete: if isVerifiedUser()
+        && isValidId(listingId)
+        && existing().sellerId == request.auth.uid
+        && existing().status == 'live';
+    }
+
+    match /listingViewings/{viewingId} {
+      allow get: if isSignedIn()
+        && isValidId(viewingId)
+        && (existing().buyerId == request.auth.uid || existing().sellerId == request.auth.uid);
+      allow list: if isSignedIn()
+        && (existing().buyerId == request.auth.uid || existing().sellerId == request.auth.uid);
+      allow create: if isVerifiedUser()
+        && isValidId(viewingId)
+        && isValidListingViewing(incoming())
+        && incoming().buyerId == request.auth.uid
+        && incoming().sellerId != request.auth.uid
+        && viewingId == incoming().listingId + '_' + request.auth.uid
+        && incoming().status == 'pending'
+        && incoming().createdAt == request.time
+        && exists(/databases/$(database)/documents/listings/$(incoming().listingId))
+        && get(/databases/$(database)/documents/listings/$(incoming().listingId)).data.status == 'live'
+        && get(/databases/$(database)/documents/listings/$(incoming().listingId)).data.sellerId == incoming().sellerId;
+      allow update: if isVerifiedUser()
+        && isValidId(viewingId)
+        && isValidListingViewing(incoming())
+        && incoming().listingId == existing().listingId
+        && incoming().sellerId == existing().sellerId
+        && incoming().buyerId == existing().buyerId
+        && (
+          // Tier 1: Seller confirms or declines a pending viewing request
+          (
+            existing().sellerId == request.auth.uid
+            && existing().status == 'pending'
+            && incoming().createdAt == existing().createdAt
+            && incoming().status in ['confirmed', 'declined']
+            && (!('buyerPhotoUrl' in incoming()) || incoming().buyerPhotoUrl == '' || ('buyerPhotoUrl' in existing() && incoming().buyerPhotoUrl == existing().buyerPhotoUrl))
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'buyerPhotoUrl'])
+          )
+          ||
+          // Tier 2: Buyer reschedules a pending or declined viewing while listing is live
+          (
+            existing().buyerId == request.auth.uid
+            && existing().status in ['pending', 'declined']
+            && incoming().status == 'pending'
+            && incoming().createdAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'viewDate',
+              'viewTime',
+              'note',
+              'status',
+              'buyerName',
+              'buyerPhotoUrl',
+              'createdAt'
+            ])
+            && exists(/databases/$(database)/documents/listings/$(existing().listingId))
+            && get(/databases/$(database)/documents/listings/$(existing().listingId)).data.status == 'live'
+          )
+        );
+      allow delete: if isVerifiedUser()
+        && isValidId(viewingId)
+        && existing().buyerId == request.auth.uid
+        && existing().status in ['pending', 'declined'];
+    }
+
+    match /listingBuyRequests/{requestId} {
+      allow get: if isSignedIn()
+        && isValidId(requestId)
+        && (existing().buyerId == request.auth.uid || existing().sellerId == request.auth.uid);
+      allow list: if isSignedIn()
+        && (existing().buyerId == request.auth.uid || existing().sellerId == request.auth.uid);
+      allow create: if isVerifiedUser()
+        && isValidId(requestId)
+        && isValidListingBuyRequest(incoming())
+        && incoming().buyerId == request.auth.uid
+        && incoming().sellerId != request.auth.uid
+        && requestId == incoming().listingId + '_' + request.auth.uid
+        && incoming().status == 'pending'
+        && (!('sellerTyping' in incoming()) || incoming().sellerTyping == false)
+        && !('sellerTypingAt' in incoming())
+        && (!('buyerTyping' in incoming()) || incoming().buyerTyping == false)
+        && !('buyerTypingAt' in incoming())
+        && incoming().createdAt == request.time
+        && exists(/databases/$(database)/documents/listings/$(incoming().listingId))
+        && get(/databases/$(database)/documents/listings/$(incoming().listingId)).data.status == 'live'
+        && get(/databases/$(database)/documents/listings/$(incoming().listingId)).data.sellerId == incoming().sellerId;
+      allow update: if isVerifiedUser()
+        && isValidId(requestId)
+        && isValidListingBuyRequest(incoming())
+        && incoming().listingId == existing().listingId
+        && incoming().sellerId == existing().sellerId
+        && incoming().buyerId == existing().buyerId
+        && (
+          // Tier 1a: Item owner accepts a pending buy applicant atomically with listing sold + itemOrders
+          (
+            existing().sellerId == request.auth.uid
+            && existing().status == 'pending'
+            && incoming().status == 'accepted'
+            && incoming().buyerName == existing().buyerName
+            && incoming().note == existing().note
+            && incoming().createdAt == existing().createdAt
+            && (!('buyerPhotoUrl' in incoming()) || incoming().buyerPhotoUrl == '' || ('buyerPhotoUrl' in existing() && incoming().buyerPhotoUrl == existing().buyerPhotoUrl))
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'buyerPhotoUrl'])
+            && exists(/databases/$(database)/documents/listings/$(existing().listingId))
+            && get(/databases/$(database)/documents/listings/$(existing().listingId)).data.status == 'live'
+            && getAfter(/databases/$(database)/documents/listings/$(existing().listingId)).data.status == 'sold'
+            && getAfter(/databases/$(database)/documents/listings/$(existing().listingId)).data.buyerId == existing().buyerId
+            && existsAfter(/databases/$(database)/documents/itemOrders/$(existing().listingId))
+          )
+          ||
+          // Tier 1b: Item owner declines a pending buy applicant
+          (
+            existing().sellerId == request.auth.uid
+            && existing().status == 'pending'
+            && incoming().status == 'declined'
+            && incoming().buyerName == existing().buyerName
+            && incoming().note == existing().note
+            && incoming().createdAt == existing().createdAt
+            && (!('buyerPhotoUrl' in incoming()) || incoming().buyerPhotoUrl == '' || ('buyerPhotoUrl' in existing() && incoming().buyerPhotoUrl == existing().buyerPhotoUrl))
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'buyerPhotoUrl'])
+          )
+          ||
+          // Tier 2: Declined buy applicant applies again while listing is still live
+          (
+            existing().buyerId == request.auth.uid
+            && existing().status == 'declined'
+            && incoming().status == 'pending'
+            && incoming().createdAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'note',
+              'status',
+              'buyerName',
+              'buyerPhotoUrl',
+              'createdAt'
+            ])
+            && exists(/databases/$(database)/documents/listings/$(existing().listingId))
+            && get(/databases/$(database)/documents/listings/$(existing().listingId)).data.status == 'live'
+          )
+          ||
+          // Tier 3a: Item owner updates real-time typing status in chat
+          (
+            existing().sellerId == request.auth.uid
+            && existing().status in ['pending', 'accepted']
+            && incoming().status == existing().status
+            && incoming().buyerName == existing().buyerName
+            && incoming().note == existing().note
+            && incoming().createdAt == existing().createdAt
+            && incoming().sellerTyping is bool
+            && incoming().sellerTypingAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly(['sellerTyping', 'sellerTypingAt'])
+          )
+          ||
+          // Tier 3b: Buy applicant updates real-time typing status in chat
+          (
+            existing().buyerId == request.auth.uid
+            && existing().status in ['pending', 'accepted']
+            && incoming().status == existing().status
+            && incoming().buyerName == existing().buyerName
+            && incoming().note == existing().note
+            && incoming().createdAt == existing().createdAt
+            && incoming().buyerTyping is bool
+            && incoming().buyerTypingAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly(['buyerTyping', 'buyerTypingAt'])
+          )
+        );
+      allow delete: if isVerifiedUser()
+        && isValidId(requestId)
+        && existing().buyerId == request.auth.uid
+        && existing().status in ['pending', 'declined'];
+
+      match /messages/{messageId} {
+        allow get: if isSignedIn()
+          && isValidId(requestId)
+          && isValidId(messageId)
+          && (existing().buyerId == request.auth.uid || existing().sellerId == request.auth.uid)
+          && exists(/databases/$(database)/documents/listingBuyRequests/$(requestId))
+          && (
+            get(/databases/$(database)/documents/listingBuyRequests/$(requestId)).data.buyerId == request.auth.uid
+            || get(/databases/$(database)/documents/listingBuyRequests/$(requestId)).data.sellerId == request.auth.uid
+          );
+        allow list: if isSignedIn()
+          && (existing().buyerId == request.auth.uid || existing().sellerId == request.auth.uid);
+        allow create: if isVerifiedUser()
+          && isValidId(requestId)
+          && isValidId(messageId)
+          && isValidListingBuyMessage(incoming())
+          && incoming().requestId == requestId
+          && incoming().senderId == request.auth.uid
+          && (!('receivedByRecipient' in incoming()) || incoming().receivedByRecipient == false)
+          && !('receivedAt' in incoming())
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/listingBuyRequests/$(requestId))
+          && get(/databases/$(database)/documents/listingBuyRequests/$(requestId)).data.status in ['pending', 'accepted']
+          && incoming().listingId == get(/databases/$(database)/documents/listingBuyRequests/$(requestId)).data.listingId
+          && incoming().sellerId == get(/databases/$(database)/documents/listingBuyRequests/$(requestId)).data.sellerId
+          && incoming().buyerId == get(/databases/$(database)/documents/listingBuyRequests/$(requestId)).data.buyerId
+          && (
+            (
+              request.auth.uid == get(/databases/$(database)/documents/listingBuyRequests/$(requestId)).data.sellerId
+              && incoming().senderRole == 'seller'
+            )
+            ||
+            (
+              request.auth.uid == get(/databases/$(database)/documents/listingBuyRequests/$(requestId)).data.buyerId
+              && incoming().senderRole == 'buyer'
+            )
+          );
+        allow update: if isVerifiedUser()
+          && isValidId(requestId)
+          && isValidId(messageId)
+          && isValidListingBuyMessage(incoming())
+          && incoming().requestId == existing().requestId
+          && incoming().listingId == existing().listingId
+          && incoming().sellerId == existing().sellerId
+          && incoming().buyerId == existing().buyerId
+          && incoming().senderId == existing().senderId
+          && incoming().senderName == existing().senderName
+          && incoming().senderRole == existing().senderRole
+          && incoming().text == existing().text
+          && incoming().createdAt == existing().createdAt
+          && (
+            (existing().senderRole == 'seller' && request.auth.uid == existing().buyerId)
+            || (existing().senderRole == 'buyer' && request.auth.uid == existing().sellerId)
+          )
+          && (!('receivedByRecipient' in existing()) || existing().receivedByRecipient == false)
+          && incoming().receivedByRecipient == true
+          && incoming().receivedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['receivedByRecipient', 'receivedAt'])
+          && exists(/databases/$(database)/documents/listingBuyRequests/$(requestId))
+          && (
+            get(/databases/$(database)/documents/listingBuyRequests/$(requestId)).data.buyerId == request.auth.uid
+            || get(/databases/$(database)/documents/listingBuyRequests/$(requestId)).data.sellerId == request.auth.uid
+          );
+        allow delete: if false;
+      }
+    }
+
+    match /itemOrders/{orderId} {
+      allow get: if isSignedIn()
+        && isValidId(orderId)
+        && (existing().buyerId == request.auth.uid || existing().sellerId == request.auth.uid);
+      allow list: if isSignedIn()
+        && (existing().buyerId == request.auth.uid || existing().sellerId == request.auth.uid);
+      allow create: if isVerifiedUser()
+        && isValidId(orderId)
+        && isValidItemOrder(incoming())
+        && orderId == incoming().listingId
+        && incoming().sellerId == request.auth.uid
+        && incoming().buyerId != request.auth.uid
+        && incoming().status == 'purchased'
+        && incoming().createdAt == request.time
+        && exists(/databases/$(database)/documents/listings/$(incoming().listingId))
+        && get(/databases/$(database)/documents/listings/$(incoming().listingId)).data.status == 'live'
+        && get(/databases/$(database)/documents/listings/$(incoming().listingId)).data.sellerId == request.auth.uid
+        && getAfter(/databases/$(database)/documents/listings/$(incoming().listingId)).data.status == 'sold'
+        && getAfter(/databases/$(database)/documents/listings/$(incoming().listingId)).data.buyerId == incoming().buyerId
+        && exists(/databases/$(database)/documents/listingBuyRequests/$(incoming().listingId + '_' + incoming().buyerId))
+        && getAfter(/databases/$(database)/documents/listingBuyRequests/$(incoming().listingId + '_' + incoming().buyerId)).data.status == 'accepted';
+      allow update: if false;
+      allow delete: if false;
+    }
+
+    match /tenants/{tenantId} {
+      allow get: if isSignedIn()
+        && isValidId(tenantId)
+        && tenantId == request.auth.uid;
+      allow list: if isSignedIn()
+        && existing().ownerId == request.auth.uid;
+      allow create: if isVerifiedUser()
+        && isValidId(tenantId)
+        && tenantId == request.auth.uid
+        && isValidTenant(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().referralCode == request.auth.uid
+        && incoming().tenantSubProfit == 0
+        && incoming().userSubProfit == 0
+        && incoming().totalProfit == 0
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if false;
+    }
+
+    match /referrals/{referralId} {
+      allow get: if isSignedIn()
+        && isValidId(referralId)
+        && (referralId == request.auth.uid || (resource != null && existing().referrerId == request.auth.uid));
+      allow list: if isSignedIn()
+        && (existing().referrerId == request.auth.uid || existing().referredUserId == request.auth.uid);
+      allow create: if isVerifiedUser()
+        && isValidId(referralId)
+        && referralId == request.auth.uid
+        && isValidReferral(incoming())
+        && incoming().referredUserId == request.auth.uid
+        && incoming().referrerId != request.auth.uid
+        && incoming().createdAt == request.time
+        && exists(/databases/$(database)/documents/tenants/$(incoming().referrerId));
+      allow update: if false;
+      allow delete: if false;
+    }
+
+    match /services/{serviceId} {
+      allow get: if isValidId(serviceId) && (
+        existing().status in ['available', 'paused', 'in_progress', 'completed']
+        || (isSignedIn() && (existing().providerId == request.auth.uid || ('hiredByUserId' in existing() && existing().hiredByUserId == request.auth.uid)))
+      );
+      allow list: if existing().status in ['available', 'paused', 'in_progress', 'completed']
+        || (isSignedIn() && (existing().providerId == request.auth.uid || ('hiredByUserId' in existing() && existing().hiredByUserId == request.auth.uid)));
+      allow create: if isVerifiedUser()
+        && isValidId(serviceId)
+        && isValidService(incoming())
+        && incoming().providerId == request.auth.uid
+        && incoming().status == 'available'
+        && incoming().keys().hasAll(['hiredByUserId', 'hiredByUserName', 'rating'])
+        && incoming().hiredByUserId == ''
+        && incoming().hiredByUserName == ''
+        && incoming().rating == 0
+        && incoming().createdAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(serviceId)
+        && isValidService(incoming())
+        && (existing().status != 'completed' || (existing().providerId == request.auth.uid && incoming().status in ['available', 'paused']))
+        && incoming().providerId == existing().providerId
+        && incoming().createdAt == existing().createdAt
+        && (
+          // Tier 1: Provider actions (pause/resume/edit, accept pending hire request into in_progress, stream live GPS, mark completed, update custom status)
+          (
+            existing().providerId == request.auth.uid
+            && (
+              // Action 1a: Edit/pause/resume/reactivate while available, paused, or completed
+              (
+                existing().status in ['available', 'paused', 'completed']
+                && incoming().status in ['available', 'paused']
+                && incoming().diff(existing()).affectedKeys().hasOnly([
+                  'title',
+                  'skills',
+                  'rate',
+                  'locationName',
+                  'lat',
+                  'lng',
+                  'status',
+                  'providerName',
+                  'providerPhotoUrl',
+                  'customStatus',
+                  'hiredByUserId',
+                  'hiredByUserName',
+                  'hiredByUserPhotoUrl',
+                  'hirerLat',
+                  'hirerLng'
+                ])
+              )
+              ||
+              // Action 1b: Accept a pending hire request atomically -> in_progress
+              (
+                existing().status == 'available'
+                && incoming().status == 'in_progress'
+                && incoming().hiredByUserId is string
+                && incoming().hiredByUserId != ''
+                && incoming().hiredByUserId != request.auth.uid
+                && incoming().hiredByUserName is string
+                && incoming().hiredByUserName != ''
+                && (!('providerPhotoUrl' in incoming()) || incoming().providerPhotoUrl == '' || ('providerPhotoUrl' in existing() && incoming().providerPhotoUrl == existing().providerPhotoUrl))
+                && (
+                  ('rating' in existing() && existing().rating is number && incoming().rating == existing().rating)
+                  || ((!('rating' in existing()) || !(existing().rating is number)) && incoming().rating == 0)
+                )
+                && (!('providerLat' in incoming()) || ('providerLat' in existing() && incoming().providerLat == existing().providerLat))
+                && (!('providerLng' in incoming()) || ('providerLng' in existing() && incoming().providerLng == existing().providerLng))
+                && (!('providerUpdatedAt' in incoming()) || ('providerUpdatedAt' in existing() && incoming().providerUpdatedAt == existing().providerUpdatedAt))
+                && incoming().diff(existing()).affectedKeys().hasOnly([
+                  'status',
+                  'hiredByUserId',
+                  'hiredByUserName',
+                  'hiredByUserPhotoUrl',
+                  'providerPhotoUrl',
+                  'hirerLat',
+                  'hirerLng',
+                  'rating',
+                  'providerLat',
+                  'providerLng',
+                  'providerUpdatedAt'
+                ])
+                && exists(/databases/$(database)/documents/serviceHireRequests/$(serviceId + '_' + incoming().hiredByUserId))
+                && get(/databases/$(database)/documents/serviceHireRequests/$(serviceId + '_' + incoming().hiredByUserId)).data.status == 'pending'
+                && getAfter(/databases/$(database)/documents/serviceHireRequests/$(serviceId + '_' + incoming().hiredByUserId)).data.status == 'accepted'
+              )
+              ||
+              // Action 1c: Provider shares live en-route coordinates while in_progress
+              (
+                existing().status == 'in_progress'
+                && incoming().status == 'in_progress'
+                && incoming().hiredByUserId == existing().hiredByUserId
+                && incoming().providerLat is number
+                && incoming().providerLat >= -90
+                && incoming().providerLat <= 90
+                && incoming().providerLng is number
+                && incoming().providerLng >= -180
+                && incoming().providerLng <= 180
+                && incoming().providerUpdatedAt == request.time
+                && incoming().diff(existing()).affectedKeys().hasOnly(['providerLat', 'providerLng', 'providerUpdatedAt'])
+              )
+              ||
+              // Action 1d: Provider marks service completed or resets to available
+              (
+                existing().status == 'in_progress'
+                && incoming().status in ['completed', 'available']
+                && (!('providerPhotoUrl' in incoming()) || incoming().providerPhotoUrl == '' || ('providerPhotoUrl' in existing() && incoming().providerPhotoUrl == existing().providerPhotoUrl))
+                && (!('hiredByUserPhotoUrl' in incoming()) || incoming().hiredByUserPhotoUrl == '' || ('hiredByUserPhotoUrl' in existing() && incoming().hiredByUserPhotoUrl == existing().hiredByUserPhotoUrl))
+                && incoming().diff(existing()).affectedKeys().hasOnly([
+                  'status',
+                  'providerPhotoUrl',
+                  'hiredByUserPhotoUrl',
+                  'customStatus',
+                  'hiredByUserId',
+                  'hiredByUserName',
+                  'hirerLat',
+                  'hirerLng'
+                ])
+                && (
+                  !('hiredByUserId' in existing())
+                  || existing().hiredByUserId == ''
+                  || (
+                    exists(/databases/$(database)/documents/serviceHireRequests/$(serviceId + '_' + existing().hiredByUserId))
+                    && (
+                      get(/databases/$(database)/documents/serviceHireRequests/$(serviceId + '_' + existing().hiredByUserId)).data.status == 'completed'
+                      || (
+                        get(/databases/$(database)/documents/serviceHireRequests/$(serviceId + '_' + existing().hiredByUserId)).data.status == 'accepted'
+                        && getAfter(/databases/$(database)/documents/serviceHireRequests/$(serviceId + '_' + existing().hiredByUserId)).data.status == 'completed'
+                      )
+                    )
+                  )
+                )
+              )
+              ||
+              // Action 1e: Provider updates custom status while in_progress, available, or paused
+              (
+                incoming().status == existing().status
+                && (!('providerPhotoUrl' in incoming()) || incoming().providerPhotoUrl == '' || ('providerPhotoUrl' in existing() && incoming().providerPhotoUrl == existing().providerPhotoUrl))
+                && incoming().diff(existing()).affectedKeys().hasOnly([
+                  'customStatus',
+                  'providerPhotoUrl'
+                ])
+              )
+            )
+          )
+          ||
+          // Tier 2: Hiring user completes in_progress service and rates provider atomically
+          (
+            ('hiredByUserId' in existing())
+            && existing().hiredByUserId == request.auth.uid
+            && existing().status == 'in_progress'
+            && incoming().status in ['completed', 'available']
+            && incoming().rating is int
+            && incoming().rating >= 1
+            && incoming().rating <= 5
+            && (!('providerPhotoUrl' in incoming()) || incoming().providerPhotoUrl == '' || ('providerPhotoUrl' in existing() && incoming().providerPhotoUrl == existing().providerPhotoUrl))
+            && (!('hiredByUserPhotoUrl' in incoming()) || incoming().hiredByUserPhotoUrl == '' || ('hiredByUserPhotoUrl' in existing() && incoming().hiredByUserPhotoUrl == existing().hiredByUserPhotoUrl))
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status',
+              'rating',
+              'providerPhotoUrl',
+              'hiredByUserPhotoUrl',
+              'hiredByUserId',
+              'hiredByUserName',
+              'customStatus',
+              'hirerLat',
+              'hirerLng'
+            ])
+            && exists(/databases/$(database)/documents/serviceHireRequests/$(serviceId + '_' + request.auth.uid))
+            && get(/databases/$(database)/documents/serviceHireRequests/$(serviceId + '_' + request.auth.uid)).data.status == 'accepted'
+            && getAfter(/databases/$(database)/documents/serviceHireRequests/$(serviceId + '_' + request.auth.uid)).data.status == 'completed'
+            && existsAfter(/databases/$(database)/documents/serviceRatings/$(serviceId))
+          )
+        );
+      allow delete: if isVerifiedUser()
+        && isValidId(serviceId)
+        && existing().providerId == request.auth.uid
+        && existing().status in ['available', 'paused', 'completed'];
+    }
+
+    match /serviceHireRequests/{hireRequestId} {
+      allow get: if isSignedIn()
+        && isValidId(hireRequestId)
+        && (existing().hirerId == request.auth.uid || existing().providerId == request.auth.uid);
+      allow list: if isSignedIn()
+        && (existing().hirerId == request.auth.uid || existing().providerId == request.auth.uid);
+      allow create: if isVerifiedUser()
+        && isValidId(hireRequestId)
+        && isValidServiceHireRequest(incoming())
+        && incoming().hirerId == request.auth.uid
+        && incoming().providerId != request.auth.uid
+        && hireRequestId == incoming().serviceId + '_' + request.auth.uid
+        && incoming().status == 'pending'
+        && incoming().createdAt == request.time
+        && exists(/databases/$(database)/documents/services/$(incoming().serviceId))
+        && get(/databases/$(database)/documents/services/$(incoming().serviceId)).data.status == 'available'
+        && get(/databases/$(database)/documents/services/$(incoming().serviceId)).data.providerId == incoming().providerId;
+      allow update: if isVerifiedUser()
+        && isValidId(hireRequestId)
+        && isValidServiceHireRequest(incoming())
+        && incoming().serviceId == existing().serviceId
+        && incoming().providerId == existing().providerId
+        && incoming().hirerId == existing().hirerId
+        && (
+          // Tier 1a: Provider accepts a pending request atomically with /services/{serviceId} -> in_progress
+          (
+            existing().providerId == request.auth.uid
+            && existing().status == 'pending'
+            && incoming().status == 'accepted'
+            && incoming().serviceTitle == existing().serviceTitle
+            && incoming().rate == existing().rate
+            && incoming().providerName == existing().providerName
+            && incoming().hirerName == existing().hirerName
+            && incoming().hireDate == existing().hireDate
+            && incoming().hireTime == existing().hireTime
+            && incoming().note == existing().note
+            && incoming().createdAt == existing().createdAt
+            && (!('hirerPhotoUrl' in incoming()) || incoming().hirerPhotoUrl == '' || ('hirerPhotoUrl' in existing() && incoming().hirerPhotoUrl == existing().hirerPhotoUrl))
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'hirerPhotoUrl'])
+            && exists(/databases/$(database)/documents/services/$(existing().serviceId))
+            && get(/databases/$(database)/documents/services/$(existing().serviceId)).data.status == 'available'
+            && getAfter(/databases/$(database)/documents/services/$(existing().serviceId)).data.status == 'in_progress'
+            && getAfter(/databases/$(database)/documents/services/$(existing().serviceId)).data.hiredByUserId == existing().hirerId
+          )
+          ||
+          // Tier 1b: Provider declines a pending hire request
+          (
+            existing().providerId == request.auth.uid
+            && existing().status == 'pending'
+            && incoming().status == 'declined'
+            && incoming().serviceTitle == existing().serviceTitle
+            && incoming().rate == existing().rate
+            && incoming().providerName == existing().providerName
+            && incoming().hirerName == existing().hirerName
+            && incoming().hireDate == existing().hireDate
+            && incoming().hireTime == existing().hireTime
+            && incoming().note == existing().note
+            && incoming().createdAt == existing().createdAt
+            && (!('hirerPhotoUrl' in incoming()) || incoming().hirerPhotoUrl == '' || ('hirerPhotoUrl' in existing() && incoming().hirerPhotoUrl == existing().hirerPhotoUrl))
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'hirerPhotoUrl'])
+          )
+          ||
+          // Tier 1c: Provider completes accepted request atomically with /services/{serviceId} -> completed
+          (
+            existing().providerId == request.auth.uid
+            && existing().status == 'accepted'
+            && incoming().status == 'completed'
+            && incoming().serviceTitle == existing().serviceTitle
+            && incoming().rate == existing().rate
+            && incoming().providerName == existing().providerName
+            && incoming().hirerName == existing().hirerName
+            && incoming().hireDate == existing().hireDate
+            && incoming().hireTime == existing().hireTime
+            && incoming().note == existing().note
+            && incoming().createdAt == existing().createdAt
+            && (!('hirerPhotoUrl' in incoming()) || incoming().hirerPhotoUrl == '' || ('hirerPhotoUrl' in existing() && incoming().hirerPhotoUrl == existing().hirerPhotoUrl))
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'hirerPhotoUrl'])
+            && exists(/databases/$(database)/documents/services/$(existing().serviceId))
+            && get(/databases/$(database)/documents/services/$(existing().serviceId)).data.status == 'in_progress'
+            && get(/databases/$(database)/documents/services/$(existing().serviceId)).data.providerId == request.auth.uid
+            && getAfter(/databases/$(database)/documents/services/$(existing().serviceId)).data.status in ['completed', 'available']
+          )
+          ||
+          // Tier 2: Hirer completes accepted request atomically with /services/{serviceId} -> completed/available and /serviceRatings/{serviceId}
+          (
+            existing().hirerId == request.auth.uid
+            && existing().status == 'accepted'
+            && incoming().status == 'completed'
+            && incoming().serviceTitle == existing().serviceTitle
+            && incoming().rate == existing().rate
+            && incoming().providerName == existing().providerName
+            && incoming().hirerName == existing().hirerName
+            && incoming().hireDate == existing().hireDate
+            && incoming().hireTime == existing().hireTime
+            && incoming().note == existing().note
+            && incoming().createdAt == existing().createdAt
+            && (!('hirerPhotoUrl' in incoming()) || incoming().hirerPhotoUrl == '' || ('hirerPhotoUrl' in existing() && incoming().hirerPhotoUrl == existing().hirerPhotoUrl))
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'hirerPhotoUrl'])
+            && exists(/databases/$(database)/documents/services/$(existing().serviceId))
+            && get(/databases/$(database)/documents/services/$(existing().serviceId)).data.status == 'in_progress'
+            && get(/databases/$(database)/documents/services/$(existing().serviceId)).data.hiredByUserId == request.auth.uid
+            && getAfter(/databases/$(database)/documents/services/$(existing().serviceId)).data.status in ['completed', 'available']
+            && existsAfter(/databases/$(database)/documents/serviceRatings/$(existing().serviceId))
+          )
+          ||
+          // Tier 3: Hirer re-requests a declined or completed service while it is available
+          (
+            existing().hirerId == request.auth.uid
+            && existing().status in ['declined', 'completed']
+            && incoming().status == 'pending'
+            && incoming().createdAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'serviceTitle',
+              'rate',
+              'providerName',
+              'hireDate',
+              'hireTime',
+              'note',
+              'status',
+              'hirerName',
+              'hirerPhotoUrl',
+              'hirerLat',
+              'hirerLng',
+              'createdAt'
+            ])
+            && exists(/databases/$(database)/documents/services/$(existing().serviceId))
+            && get(/databases/$(database)/documents/services/$(existing().serviceId)).data.status == 'available'
+          )
+        );
+      allow delete: if isVerifiedUser()
+        && isValidId(hireRequestId)
+        && existing().hirerId == request.auth.uid
+        && existing().status in ['pending', 'declined'];
+    }
+
+    match /serviceRatings/{ratingId} {
+      allow get: if isSignedIn()
+        && isValidId(ratingId)
+        && (existing().toUserId == request.auth.uid || existing().fromUserId == request.auth.uid);
+      allow list: if isSignedIn()
+        && (existing().toUserId == request.auth.uid || existing().fromUserId == request.auth.uid);
+      allow create: if isVerifiedUser()
+        && isValidId(ratingId)
+        && isValidServiceRating(incoming())
+        && ratingId == incoming().serviceId
+        && incoming().fromUserId == request.auth.uid
+        && incoming().toUserId != request.auth.uid
+        && incoming().createdAt == request.time
+        && exists(/databases/$(database)/documents/services/$(incoming().serviceId))
+        && get(/databases/$(database)/documents/services/$(incoming().serviceId)).data.hiredByUserId == request.auth.uid
+        && get(/databases/$(database)/documents/services/$(incoming().serviceId)).data.status == 'in_progress'
+        && get(/databases/$(database)/documents/services/$(incoming().serviceId)).data.providerId == incoming().toUserId
+        && getAfter(/databases/$(database)/documents/services/$(incoming().serviceId)).data.status in ['completed', 'available']
+        && getAfter(/databases/$(database)/documents/services/$(incoming().serviceId)).data.rating == incoming().stars;
+      allow update: if false;
+      allow delete: if false;
+    }
+  }
+}

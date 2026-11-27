@@ -1,0 +1,6 @@
+{
+  "name": "OpenStreetMap Location Viewer",
+  "description": "A clean template that displays an OpenStreetMap with the user's current location.",
+  "requestFramePermissions": ["geolocation"],
+  "majorCapabilities": []
+}

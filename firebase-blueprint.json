@@ -1,0 +1,1166 @@
+{
+  "entities": {
+    "Post": {
+      "title": "Post",
+      "description": "A location-based post created by a user, progressing from live to in_progress to completed.",
+      "type": "object",
+      "properties": {
+        "authorId": {
+          "type": "string",
+          "description": "UID of the user who created the post",
+          "maxLength": 128
+        },
+        "authorName": {
+          "type": "string",
+          "description": "Public display name of the post creator",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "description": {
+          "type": "string",
+          "description": "Description of the post or task",
+          "minLength": 1,
+          "maxLength": 1000
+        },
+        "locationName": {
+          "type": "string",
+          "description": "Human-readable address or place name for the post",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "lat": {
+          "type": "number",
+          "description": "Latitude of the post location"
+        },
+        "lng": {
+          "type": "number",
+          "description": "Longitude of the post location"
+        },
+        "experiencesNeeded": {
+          "type": "string",
+          "description": "Experiences or skills required for the post",
+          "minLength": 1,
+          "maxLength": 300
+        },
+        "budget": {
+          "type": "string",
+          "description": "Budget offered for the post",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "eventDate": {
+          "type": "string",
+          "description": "Scheduled date in YYYY-MM-DD format",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "eventTime": {
+          "type": "string",
+          "description": "Scheduled time in HH:MM format",
+          "minLength": 5,
+          "maxLength": 5,
+          "pattern": "^[0-9]{2}:[0-9]{2}$"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["live", "in_progress", "completed"],
+          "description": "Lifecycle status of the post"
+        },
+        "assignedUserId": {
+          "type": "string",
+          "description": "UID of the accepted applicant, or empty string when unassigned",
+          "maxLength": 128
+        },
+        "assignedUserName": {
+          "type": "string",
+          "description": "Display name of the accepted applicant, or empty string when unassigned",
+          "maxLength": 80
+        },
+        "rating": {
+          "type": "number",
+          "description": "Star rating (1-5) given on completion, or 0 before completion"
+        },
+        "authorPhotoUrl": {
+          "type": "string",
+          "description": "Optional HTTPS avatar URL of the post creator",
+          "maxLength": 500
+        },
+        "assignedUserPhotoUrl": {
+          "type": "string",
+          "description": "Optional HTTPS avatar URL of the accepted applicant",
+          "maxLength": 500
+        },
+        "assignedUserLat": {
+          "type": "number",
+          "description": "Latest live latitude of the accepted applicant while en route"
+        },
+        "assignedUserLng": {
+          "type": "number",
+          "description": "Latest live longitude of the accepted applicant while en route"
+        },
+        "assignedUserUpdatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the accepted applicant's latest location update"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the post was created"
+        }
+      },
+      "required": [
+        "authorId",
+        "authorName",
+        "description",
+        "locationName",
+        "lat",
+        "lng",
+        "experiencesNeeded",
+        "budget",
+        "eventDate",
+        "eventTime",
+        "status",
+        "assignedUserId",
+        "assignedUserName",
+        "rating",
+        "createdAt"
+      ]
+    },
+    "Application": {
+      "title": "Application",
+      "description": "An application submitted by a user to complete a live post.",
+      "type": "object",
+      "properties": {
+        "postId": {
+          "type": "string",
+          "description": "ID of the target post",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "postAuthorId": {
+          "type": "string",
+          "description": "UID of the post owner",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "applicantId": {
+          "type": "string",
+          "description": "UID of the applying user",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "applicantName": {
+          "type": "string",
+          "description": "Display name of the applying user",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "applicantPhotoUrl": {
+          "type": "string",
+          "description": "Optional HTTPS avatar URL of the applying user",
+          "maxLength": 500
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "accepted", "rejected"],
+          "description": "Application review status"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the application was created"
+        }
+      },
+      "required": [
+        "postId",
+        "postAuthorId",
+        "applicantId",
+        "applicantName",
+        "status",
+        "createdAt"
+      ]
+    },
+    "Rating": {
+      "title": "Rating",
+      "description": "A star rating given by a post owner to the user who completed the post.",
+      "type": "object",
+      "properties": {
+        "postId": {
+          "type": "string",
+          "description": "ID of the completed post",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "fromUserId": {
+          "type": "string",
+          "description": "UID of the post owner giving the rating",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "fromUserName": {
+          "type": "string",
+          "description": "Display name of the post owner",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "toUserId": {
+          "type": "string",
+          "description": "UID of the user receiving the rating",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "stars": {
+          "type": "number",
+          "description": "Star rating from 1 to 5"
+        },
+        "comment": {
+          "type": "string",
+          "description": "Optional review note",
+          "maxLength": 300
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the rating was submitted"
+        }
+      },
+      "required": [
+        "postId",
+        "fromUserId",
+        "fromUserName",
+        "toUserId",
+        "stars",
+        "comment",
+        "createdAt"
+      ]
+    },
+    "Listing": {
+      "title": "Listing",
+      "description": "An item listed for sale on the map.",
+      "type": "object",
+      "properties": {
+        "sellerId": {
+          "type": "string",
+          "description": "UID of the seller",
+          "maxLength": 128
+        },
+        "sellerName": {
+          "type": "string",
+          "description": "Public display name of the seller",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "sellerPhotoUrl": {
+          "type": "string",
+          "description": "Optional HTTPS avatar URL of the seller",
+          "maxLength": 500
+        },
+        "imageUrls": {
+          "type": "array",
+          "description": "Optional list of up to 4 compressed item image data URLs or HTTPS URLs"
+        },
+        "title": {
+          "type": "string",
+          "description": "Item title",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "price": {
+          "type": "string",
+          "description": "Item price",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "details": {
+          "type": "string",
+          "description": "Item description",
+          "minLength": 0,
+          "maxLength": 600
+        },
+        "locationName": {
+          "type": "string",
+          "description": "Location name of the listing",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "lat": {
+          "type": "number",
+          "description": "Latitude of the listing"
+        },
+        "lng": {
+          "type": "number",
+          "description": "Longitude of the listing"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["live", "sold"],
+          "description": "Listing status"
+        },
+        "buyerId": {
+          "type": "string",
+          "description": "Optional UID of the buyer once sold",
+          "maxLength": 128
+        },
+        "buyerName": {
+          "type": "string",
+          "description": "Optional display name of the buyer once sold",
+          "maxLength": 80
+        },
+        "buyerPhotoUrl": {
+          "type": "string",
+          "description": "Optional HTTPS avatar URL of the buyer once sold",
+          "maxLength": 500
+        },
+        "soldAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Optional server timestamp when the item was purchased"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the listing was created"
+        }
+      },
+      "required": [
+        "sellerId",
+        "sellerName",
+        "title",
+        "price",
+        "details",
+        "locationName",
+        "lat",
+        "lng",
+        "status",
+        "createdAt"
+      ]
+    },
+    "Tenant": {
+      "title": "Tenant",
+      "description": "Tenant profit balances and referral code for a user.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "UID of the tenant owner",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "ownerName": {
+          "type": "string",
+          "description": "Display name of the tenant owner",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "referralCode": {
+          "type": "string",
+          "description": "Unique tenant referral identifier",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "tenantSubProfit": {
+          "type": "number",
+          "description": "Profit balance earned from tenant sub-network"
+        },
+        "userSubProfit": {
+          "type": "number",
+          "description": "Profit balance earned from user sub-network"
+        },
+        "totalProfit": {
+          "type": "number",
+          "description": "Total profit balance"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when tenant record was initialized"
+        }
+      },
+      "required": [
+        "ownerId",
+        "ownerName",
+        "referralCode",
+        "tenantSubProfit",
+        "userSubProfit",
+        "totalProfit",
+        "createdAt"
+      ]
+    },
+    "Referral": {
+      "title": "Referral",
+      "description": "A network referral linking a referred user to a tenant referrer.",
+      "type": "object",
+      "properties": {
+        "referrerId": {
+          "type": "string",
+          "description": "UID of the tenant owner who shared the referral link",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "referredUserId": {
+          "type": "string",
+          "description": "UID of the user who joined via referral",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "referredUserName": {
+          "type": "string",
+          "description": "Display name of the referred user",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "referredUserPhotoUrl": {
+          "type": "string",
+          "description": "Optional HTTPS face selfie URL of the referred user",
+          "maxLength": 500
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when referral was recorded"
+        }
+      },
+      "required": [
+        "referrerId",
+        "referredUserId",
+        "referredUserName",
+        "createdAt"
+      ]
+    },
+    "ListingViewing": {
+      "title": "ListingViewing",
+      "description": "A scheduled request from a buyer to view an item listed for sale.",
+      "type": "object",
+      "properties": {
+        "listingId": {
+          "type": "string",
+          "description": "ID of the target listing",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "listingTitle": {
+          "type": "string",
+          "description": "Title of the target listing",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "sellerId": {
+          "type": "string",
+          "description": "UID of the seller",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "sellerName": {
+          "type": "string",
+          "description": "Display name of the seller",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "buyerId": {
+          "type": "string",
+          "description": "UID of the user requesting a viewing",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "buyerName": {
+          "type": "string",
+          "description": "Display name of the user requesting a viewing",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "buyerPhotoUrl": {
+          "type": "string",
+          "description": "Optional HTTPS avatar URL of the user requesting a viewing",
+          "maxLength": 500
+        },
+        "viewDate": {
+          "type": "string",
+          "description": "Preferred viewing date in YYYY-MM-DD format",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "viewTime": {
+          "type": "string",
+          "description": "Preferred viewing time in HH:MM format",
+          "minLength": 5,
+          "maxLength": 5,
+          "pattern": "^[0-9]{2}:[0-9]{2}$"
+        },
+        "note": {
+          "type": "string",
+          "description": "Optional note from the prospective buyer",
+          "maxLength": 300
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "confirmed", "declined"],
+          "description": "Viewing arrangement status"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the viewing request was created or updated"
+        }
+      },
+      "required": [
+        "listingId",
+        "listingTitle",
+        "sellerId",
+        "sellerName",
+        "buyerId",
+        "buyerName",
+        "viewDate",
+        "viewTime",
+        "note",
+        "status",
+        "createdAt"
+      ]
+    },
+    "ListingBuyRequest": {
+      "title": "ListingBuyRequest",
+      "description": "A request submitted by a prospective buyer to purchase a live item listing, reviewed by the item owner.",
+      "type": "object",
+      "properties": {
+        "listingId": {
+          "type": "string",
+          "description": "ID of the target listing",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "listingTitle": {
+          "type": "string",
+          "description": "Title of the target listing",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "price": {
+          "type": "string",
+          "description": "Item price",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "sellerId": {
+          "type": "string",
+          "description": "UID of the item owner",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "sellerName": {
+          "type": "string",
+          "description": "Display name of the item owner",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "buyerId": {
+          "type": "string",
+          "description": "UID of the user applying to buy the item",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "buyerName": {
+          "type": "string",
+          "description": "Display name of the user applying to buy the item",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "buyerPhotoUrl": {
+          "type": "string",
+          "description": "Optional HTTPS avatar URL of the buy applicant",
+          "maxLength": 500
+        },
+        "note": {
+          "type": "string",
+          "description": "Optional note from the prospective buyer",
+          "maxLength": 300
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "accepted", "declined"],
+          "description": "Buy request review status"
+        },
+        "sellerTyping": {
+          "type": "boolean",
+          "description": "Whether the item owner is currently typing in chat"
+        },
+        "sellerTypingAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the item owner's latest typing state update"
+        },
+        "buyerTyping": {
+          "type": "boolean",
+          "description": "Whether the buy applicant is currently typing in chat"
+        },
+        "buyerTypingAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the buy applicant's latest typing state update"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the buy request was created or updated"
+        }
+      },
+      "required": [
+        "listingId",
+        "listingTitle",
+        "price",
+        "sellerId",
+        "sellerName",
+        "buyerId",
+        "buyerName",
+        "note",
+        "status",
+        "createdAt"
+      ]
+    },
+    "ListingBuyMessage": {
+      "title": "ListingBuyMessage",
+      "description": "A real-time chat message between an item owner and a buy applicant on a buy request.",
+      "type": "object",
+      "properties": {
+        "requestId": {
+          "type": "string",
+          "description": "ID of the parent listing buy request",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "listingId": {
+          "type": "string",
+          "description": "ID of the target listing",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "sellerId": {
+          "type": "string",
+          "description": "UID of the item owner",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "buyerId": {
+          "type": "string",
+          "description": "UID of the buy applicant",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "senderId": {
+          "type": "string",
+          "description": "UID of the message sender",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "senderName": {
+          "type": "string",
+          "description": "Display name of the message sender",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "senderRole": {
+          "type": "string",
+          "enum": ["seller", "buyer"],
+          "description": "Role of the message sender in the transaction"
+        },
+        "senderPhotoUrl": {
+          "type": "string",
+          "description": "Optional HTTPS avatar URL of the sender",
+          "maxLength": 500
+        },
+        "text": {
+          "type": "string",
+          "description": "Message text content",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "receivedByRecipient": {
+          "type": "boolean",
+          "description": "Whether the recipient has received the chat message"
+        },
+        "receivedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the recipient received the message"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the message was sent"
+        }
+      },
+      "required": [
+        "requestId",
+        "listingId",
+        "sellerId",
+        "buyerId",
+        "senderId",
+        "senderName",
+        "senderRole",
+        "text",
+        "createdAt"
+      ]
+    },
+    "ItemOrder": {
+      "title": "ItemOrder",
+      "description": "An immutable purchase record created atomically when an item sale is finalized.",
+      "type": "object",
+      "properties": {
+        "listingId": {
+          "type": "string",
+          "description": "ID of the purchased listing",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "listingTitle": {
+          "type": "string",
+          "description": "Title of the purchased item",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "price": {
+          "type": "string",
+          "description": "Purchase price of the item",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "sellerId": {
+          "type": "string",
+          "description": "UID of the seller",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "sellerName": {
+          "type": "string",
+          "description": "Display name of the seller",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "buyerId": {
+          "type": "string",
+          "description": "UID of the buyer",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "buyerName": {
+          "type": "string",
+          "description": "Display name of the buyer",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "buyerPhotoUrl": {
+          "type": "string",
+          "description": "Optional HTTPS avatar URL of the buyer",
+          "maxLength": 500
+        },
+        "locationName": {
+          "type": "string",
+          "description": "Pickup location name",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "lat": {
+          "type": "number",
+          "description": "Pickup latitude"
+        },
+        "lng": {
+          "type": "number",
+          "description": "Pickup longitude"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["purchased"],
+          "description": "Order status"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the purchase completed"
+        }
+      },
+      "required": [
+        "listingId",
+        "listingTitle",
+        "price",
+        "sellerId",
+        "sellerName",
+        "buyerId",
+        "buyerName",
+        "locationName",
+        "lat",
+        "lng",
+        "status",
+        "createdAt"
+      ]
+    },
+    "Service": {
+      "title": "Service",
+      "description": "A personal or professional service offered by a user in Seekers for other app users to hire.",
+      "type": "object",
+      "properties": {
+        "providerId": {
+          "type": "string",
+          "description": "UID of the user offering the service",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "providerName": {
+          "type": "string",
+          "description": "Public display name of the service provider",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "providerPhotoUrl": {
+          "type": "string",
+          "description": "Optional HTTPS avatar URL of the service provider",
+          "maxLength": 500
+        },
+        "title": {
+          "type": "string",
+          "description": "Service title or trade offered",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "skills": {
+          "type": "string",
+          "description": "Experience, skills, or service description",
+          "minLength": 1,
+          "maxLength": 300
+        },
+        "rate": {
+          "type": "string",
+          "description": "Hourly or fixed service rate",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "locationName": {
+          "type": "string",
+          "description": "Service area or base location name",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "lat": {
+          "type": "number",
+          "description": "Latitude of the provider's service area"
+        },
+        "lng": {
+          "type": "number",
+          "description": "Longitude of the provider's service area"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["available", "paused", "in_progress", "completed"],
+          "description": "Lifecycle status of the service"
+        },
+        "hiredByUserId": {
+          "type": "string",
+          "description": "UID of the user who hired this service once accepted, empty string before acceptance",
+          "maxLength": 128
+        },
+        "hiredByUserName": {
+          "type": "string",
+          "description": "Display name of the hiring user once accepted, empty string before acceptance",
+          "maxLength": 80
+        },
+        "hiredByUserPhotoUrl": {
+          "type": "string",
+          "description": "Optional HTTPS avatar URL of the hiring user",
+          "maxLength": 500
+        },
+        "hirerLat": {
+          "type": "number",
+          "description": "Optional destination latitude of the hiring user"
+        },
+        "hirerLng": {
+          "type": "number",
+          "description": "Optional destination longitude of the hiring user"
+        },
+        "providerLat": {
+          "type": "number",
+          "description": "Live GPS latitude shared by the provider while en route"
+        },
+        "providerLng": {
+          "type": "number",
+          "description": "Live GPS longitude shared by the provider while en route"
+        },
+        "providerUpdatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the last live GPS update from the provider"
+        },
+        "rating": {
+          "type": "number",
+          "description": "Star rating from 1 to 5 once completed, 0 initially"
+        },
+        "customStatus": {
+          "type": "string",
+          "description": "Optional custom status text set by the provider (e.g. Busy)",
+          "maxLength": 60
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the service was published"
+        }
+      },
+      "required": [
+        "providerId",
+        "providerName",
+        "title",
+        "skills",
+        "rate",
+        "locationName",
+        "lat",
+        "lng",
+        "status",
+        "createdAt"
+      ]
+    },
+    "ServiceHireRequest": {
+      "title": "ServiceHireRequest",
+      "description": "A request from a user to hire a provider's offered service.",
+      "type": "object",
+      "properties": {
+        "serviceId": {
+          "type": "string",
+          "description": "ID of the target service",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "serviceTitle": {
+          "type": "string",
+          "description": "Title of the target service",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "rate": {
+          "type": "string",
+          "description": "Service rate quoted",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "providerId": {
+          "type": "string",
+          "description": "UID of the service provider",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "providerName": {
+          "type": "string",
+          "description": "Display name of the service provider",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "hirerId": {
+          "type": "string",
+          "description": "UID of the user requesting to hire the service",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "hirerName": {
+          "type": "string",
+          "description": "Display name of the hiring user",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "hirerPhotoUrl": {
+          "type": "string",
+          "description": "Optional HTTPS avatar URL of the hiring user",
+          "maxLength": 500
+        },
+        "hirerLat": {
+          "type": "number",
+          "description": "Optional latitude of the hiring user at request time"
+        },
+        "hirerLng": {
+          "type": "number",
+          "description": "Optional longitude of the hiring user at request time"
+        },
+        "hireDate": {
+          "type": "string",
+          "description": "Preferred service date in YYYY-MM-DD format",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "hireTime": {
+          "type": "string",
+          "description": "Preferred service time in HH:MM format",
+          "minLength": 5,
+          "maxLength": 5,
+          "pattern": "^[0-9]{2}:[0-9]{2}$"
+        },
+        "note": {
+          "type": "string",
+          "description": "Optional details or job note from the hirer",
+          "maxLength": 300
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "accepted", "declined", "completed"],
+          "description": "Hire request lifecycle status"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the hire request was created or updated"
+        }
+      },
+      "required": [
+        "serviceId",
+        "serviceTitle",
+        "rate",
+        "providerId",
+        "providerName",
+        "hirerId",
+        "hirerName",
+        "hireDate",
+        "hireTime",
+        "note",
+        "status",
+        "createdAt"
+      ]
+    },
+    "ServiceRating": {
+      "title": "ServiceRating",
+      "description": "A star rating submitted by a hiring user to a service provider upon service completion.",
+      "type": "object",
+      "properties": {
+        "serviceId": {
+          "type": "string",
+          "description": "ID of the completed service",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "fromUserId": {
+          "type": "string",
+          "description": "UID of the hiring user submitting the rating",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "fromUserName": {
+          "type": "string",
+          "description": "Display name of the hiring user submitting the rating",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "toUserId": {
+          "type": "string",
+          "description": "UID of the service provider receiving the rating",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "stars": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 5,
+          "description": "Rating from 1 to 5 stars"
+        },
+        "comment": {
+          "type": "string",
+          "description": "Optional rating feedback comment",
+          "maxLength": 300
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the rating was submitted"
+        }
+      },
+      "required": [
+        "serviceId",
+        "fromUserId",
+        "fromUserName",
+        "toUserId",
+        "stars",
+        "comment",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/posts/{postId}": {
+      "schema": {
+        "$ref": "#/entities/Post"
+      },
+      "description": "Map posts with lifecycle statuses live, in_progress, and completed."
+    },
+    "/applications/{applicationId}": {
+      "schema": {
+        "$ref": "#/entities/Application"
+      },
+      "description": "User applications to live posts, keyed by {postId}_{applicantId}."
+    },
+    "/ratings/{ratingId}": {
+      "schema": {
+        "$ref": "#/entities/Rating"
+      },
+      "description": "Star ratings given by post owners on completion, keyed by {postId}."
+    },
+    "/listings/{listingId}": {
+      "schema": {
+        "$ref": "#/entities/Listing"
+      },
+      "description": "Public live map sale listings created by authenticated users, transitioning to sold on purchase."
+    },
+    "/listingViewings/{viewingId}": {
+      "schema": {
+        "$ref": "#/entities/ListingViewing"
+      },
+      "description": "Item viewing arrangement requests keyed by {listingId}_{buyerId}."
+    },
+    "/listingBuyRequests/{requestId}": {
+      "schema": {
+        "$ref": "#/entities/ListingBuyRequest"
+      },
+      "description": "Buyer applications to purchase live items keyed by {listingId}_{buyerId}."
+    },
+    "/listingBuyRequests/{requestId}/messages/{messageId}": {
+      "schema": {
+        "$ref": "#/entities/ListingBuyMessage"
+      },
+      "description": "Chat messages between the item owner and buy applicant for a buy request."
+    },
+    "/itemOrders/{orderId}": {
+      "schema": {
+        "$ref": "#/entities/ItemOrder"
+      },
+      "description": "Immutable item purchase records keyed by {listingId}."
+    },
+    "/tenants/{tenantId}": {
+      "schema": {
+        "$ref": "#/entities/Tenant"
+      },
+      "description": "Private tenant profit balance and referral profile keyed by user UID."
+    },
+    "/referrals/{referralId}": {
+      "schema": {
+        "$ref": "#/entities/Referral"
+      },
+      "description": "Immutable referral network records keyed by referred user UID."
+    },
+    "/services/{serviceId}": {
+      "schema": {
+        "$ref": "#/entities/Service"
+      },
+      "description": "Services offered by users in Seekers and on the map, transitioning through available, in_progress, and completed."
+    },
+    "/serviceHireRequests/{hireRequestId}": {
+      "schema": {
+        "$ref": "#/entities/ServiceHireRequest"
+      },
+      "description": "Requests from app users to hire an offered service, keyed by {serviceId}_{hirerId}."
+    },
+    "/serviceRatings/{ratingId}": {
+      "schema": {
+        "$ref": "#/entities/ServiceRating"
+      },
+      "description": "Star ratings given by hiring users upon service completion, keyed by {serviceId}."
+    }
+  }
+}
