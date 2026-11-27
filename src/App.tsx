@@ -6476,7 +6476,7 @@ export default function App() {
     if (!window.confirm('Are you sure you want to remove this contact and chat?')) return;
     setDeletingContactId(reqId);
     try {
-      await deleteDoc(doc(db, 'buy_requests', reqId));
+      await deleteDoc(doc(db, 'listingBuyRequests', reqId));
       if (activeBuyChatRequestId === reqId) {
         setActiveBuyChatRequestId(null);
       }
@@ -6491,7 +6491,7 @@ export default function App() {
       const { userMessage } = reportFirestoreError(
         error,
         OperationType.DELETE,
-        `buy_requests/${reqId}`,
+        `listingBuyRequests/${reqId}`,
         'App:handleRemoveContact',
         'Could not remove contact. Please try again.'
       );
@@ -6513,7 +6513,7 @@ export default function App() {
     try {
       const batch = writeBatch(db);
       for (const reqId of selectedContactIds) {
-        batch.delete(doc(db, 'buy_requests', reqId));
+        batch.delete(doc(db, 'listingBuyRequests', reqId));
         if (activeBuyChatRequestId === reqId) {
           setActiveBuyChatRequestId(null);
         }
@@ -6530,7 +6530,7 @@ export default function App() {
       const { userMessage } = reportFirestoreError(
         error,
         OperationType.DELETE,
-        'buy_requests',
+        'listingBuyRequests',
         'App:handleRemoveSelectedContacts',
         'Could not remove selected contacts. Please try again.'
       );

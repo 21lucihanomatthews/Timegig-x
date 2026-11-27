@@ -1271,10 +1271,9 @@ service cloud.firestore {
             && incoming().diff(existing()).affectedKeys().hasOnly(['buyerTyping', 'buyerTypingAt'])
           )
         );
-      allow delete: if isVerifiedUser()
+      allow delete: if isSignedIn()
         && isValidId(requestId)
-        && existing().buyerId == request.auth.uid
-        && existing().status in ['pending', 'declined'];
+        && (existing().buyerId == request.auth.uid || existing().sellerId == request.auth.uid);
 
       match /messages/{messageId} {
         allow get: if isSignedIn()
@@ -1339,7 +1338,14 @@ service cloud.firestore {
             get(/databases/$(database)/documents/listingBuyRequests/$(requestId)).data.buyerId == request.auth.uid
             || get(/databases/$(database)/documents/listingBuyRequests/$(requestId)).data.sellerId == request.auth.uid
           );
-        allow delete: if false;
+        allow delete: if isSignedIn()
+          && isValidId(requestId)
+          && isValidId(messageId)
+          && (
+            existing().buyerId == request.auth.uid
+            || existing().sellerId == request.auth.uid
+            || existing().senderId == request.auth.uid
+          );
       }
     }
 
