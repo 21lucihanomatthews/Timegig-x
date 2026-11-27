@@ -60,6 +60,10 @@ import {
   Wrench,
   Inbox,
   ChevronRight,
+  Smile,
+  CheckSquare,
+  Square,
+  Circle,
 } from 'lucide-react';
 import {
   createUserWithEmailAndPassword,
@@ -1199,6 +1203,11 @@ export default function App() {
   const [buyChatMessagesByReqId, setBuyChatMessagesByReqId] = useState<Record<string, ListingBuyMessage[]>>({});
   const [buyChatInput, setBuyChatInput] = useState('');
   const [contactSearchQuery, setContactSearchQuery] = useState('');
+  const [selectedContactIds, setSelectedContactIds] = useState<Set<string>>(new Set());
+  const [isDeleteMode, setIsDeleteMode] = useState(false);
+  const [deletingContactId, setDeletingContactId] = useState<string | null>(null);
+  const [isBulkDeleting, setIsBulkDeleting] = useState(false);
+  const [showEmojiPicker, setShowEmojiPicker] = useState(false);
   const [isSendingBuyChat, setIsSendingBuyChat] = useState(false);
   const [buyChatError, setBuyChatError] = useState<string | null>(null);
   const [typingTick, setTypingTick] = useState(0);
@@ -6459,6 +6468,81 @@ export default function App() {
       buyChatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
     }
   }, [showBuyApplicantsFullScreen, activeBuyChatRequest?.id, buyChatMessages.length, activePartnerTypingNow]);
+
+  const handleRemoveContact = async (reqId: string, e?: React.MouseEvent) => {
+    if (e) e.stopPropagation();
+    if (!currentUser) return;
+    triggerClickSound();
+    if (!window.confirm('Are you sure you want to remove this contact and chat?')) return;
+    setDeletingContactId(reqId);
+    try {
+      await deleteDoc(doc(db, 'buy_requests', reqId));
+      if (activeBuyChatRequestId === reqId) {
+        setActiveBuyChatRequestId(null);
+      }
+      selectedContactIds.delete(reqId);
+      setSelectedContactIds(new Set(selectedContactIds));
+      setAppNotice({
+        type: 'success',
+        title: 'Contact Removed',
+        message: 'The contact and chat have been successfully removed.',
+      });
+    } catch (error) {
+      const { userMessage } = reportFirestoreError(
+        error,
+        OperationType.DELETE,
+        `buy_requests/${reqId}`,
+        'App:handleRemoveContact',
+        'Could not remove contact. Please try again.'
+      );
+      setAppNotice({
+        type: 'error',
+        title: 'Failed to remove contact',
+        message: userMessage,
+      });
+    } finally {
+      setDeletingContactId(null);
+    }
+  };
+
+  const handleRemoveSelectedContacts = async () => {
+    if (!currentUser || selectedContactIds.size === 0) return;
+    triggerClickSound();
+    if (!window.confirm(`Are you sure you want to remove ${selectedContactIds.size} selected contact(s) and their chats?`)) return;
+    setIsBulkDeleting(true);
+    try {
+      const batch = writeBatch(db);
+      for (const reqId of selectedContactIds) {
+        batch.delete(doc(db, 'buy_requests', reqId));
+        if (activeBuyChatRequestId === reqId) {
+          setActiveBuyChatRequestId(null);
+        }
+      }
+      await batch.commit();
+      setSelectedContactIds(new Set());
+      setIsDeleteMode(false);
+      setAppNotice({
+        type: 'success',
+        title: 'Contacts Removed',
+        message: 'Selected contacts and chats have been successfully removed.',
+      });
+    } catch (error) {
+      const { userMessage } = reportFirestoreError(
+        error,
+        OperationType.DELETE,
+        'buy_requests',
+        'App:handleRemoveSelectedContacts',
+        'Could not remove selected contacts. Please try again.'
+      );
+      setAppNotice({
+        type: 'error',
+        title: 'Failed to remove contacts',
+        message: userMessage,
+      });
+    } finally {
+      setIsBulkDeleting(false);
+    }
+  };
 
   const handleSendBuyChatMessage = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -13488,6 +13572,8 @@ export default function App() {
           });
           setShowBuyApplicantsFullScreen(false);
           setBuyChatError(null);
+          setIsDeleteMode(false);
+          setSelectedContactIds(new Set());
         };
 
         const activeReq = activeBuyChatRequest;
@@ -13577,11 +13663,20 @@ export default function App() {
                 <div className="min-w-0">
                   <div className="flex items-center gap-2">
                     <h2 className="text-base sm:text-lg font-semibold text-slate-900 truncate">
-                      {activeReq ? partnerName : 'Contacts & Chat'}
+                      {activeReq
+                        ? partnerName
+                        : isDeleteMode
+                        ? `Select Contacts to Delete`
+                        : 'Contacts & Chat'}
                     </h2>
-                    {!activeReq && pendingIncomingBuyRequests.length > 0 && (
+                    {!activeReq && pendingIncomingBuyRequests.length > 0 && !isDeleteMode && (
                       <span className="px-2 py-0.5 rounded-full bg-blue-600 text-white text-[11px] font-bold shrink-0">
                         {pendingIncomingBuyRequests.length} Pending
+                      </span>
+                    )}
+                    {!activeReq && isDeleteMode && (
+                      <span className="px-2 py-0.5 rounded-full bg-rose-600 text-white text-[11px] font-bold shrink-0">
+                        {selectedContactIds.size} Selected
                       </span>
                     )}
                     {activeReq && (
@@ -13602,6 +13697,8 @@ export default function App() {
                     className={`text-xs truncate ${
                       activeReq && isActivePartnerTyping
                         ? 'text-emerald-600 font-semibold'
+                        : isDeleteMode
+                        ? 'text-rose-600 font-medium'
                         : 'text-slate-600'
                     }`}
                   >
@@ -13609,18 +13706,80 @@ export default function App() {
                       ? isActivePartnerTyping
                         ? `${partnerName} is typing...`
                         : `${activeReq.listingTitle} • ${activeReq.price}`
+                      : isDeleteMode
+                      ? 'Click on contacts to select or deselect for deletion'
                       : 'Click on a contact to open chat and manage offers'}
                   </p>
                 </div>
               </div>
-              <button
-                type="button"
-                onClick={closeBuyApplicantsFullScreen}
-                aria-label="Close Chat"
-                className="w-10 h-10 rounded-full bg-slate-100 hover:bg-slate-200 border border-slate-200 flex items-center justify-center shrink-0 cursor-pointer transition-colors"
-              >
-                <X className="w-5 h-5 text-slate-700" />
-              </button>
+              <div className="flex items-center gap-2 shrink-0">
+                {!activeReq && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      triggerClickSound();
+                      if (isDeleteMode && selectedContactIds.size > 0) {
+                        void handleRemoveSelectedContacts();
+                      } else {
+                        setIsDeleteMode((prev) => {
+                          const next = !prev;
+                          if (!next) setSelectedContactIds(new Set());
+                          return next;
+                        });
+                      }
+                    }}
+                    title={
+                      isDeleteMode
+                        ? selectedContactIds.size > 0
+                          ? `Delete ${selectedContactIds.size} Selected Contact(s)`
+                          : 'Cancel Selection Mode'
+                        : 'Select Contacts to Delete'
+                    }
+                    aria-label={
+                      isDeleteMode
+                        ? selectedContactIds.size > 0
+                          ? `Delete ${selectedContactIds.size} Selected Contact(s)`
+                          : 'Cancel Selection Mode'
+                        : 'Select Contacts to Delete'
+                    }
+                    className={`w-10 h-10 rounded-full border flex items-center justify-center shrink-0 cursor-pointer transition-all ${
+                      isDeleteMode
+                        ? 'bg-rose-600 hover:bg-rose-700 text-white border-rose-600 shadow-md ring-4 ring-rose-500/25 scale-105'
+                        : 'bg-slate-100 hover:bg-rose-50 border-slate-200 text-slate-700 hover:text-rose-600'
+                    }`}
+                  >
+                    {isBulkDeleting ? (
+                      <Loader2 className="w-5 h-5 animate-spin text-white" />
+                    ) : (
+                      <Trash2 className="w-5 h-5" />
+                    )}
+                  </button>
+                )}
+                {activeReq && (
+                  <button
+                    type="button"
+                    onClick={() => void handleRemoveContact(activeReq.id)}
+                    disabled={deletingContactId === activeReq.id}
+                    title={`Delete contact ${partnerName}`}
+                    aria-label={`Delete contact ${partnerName}`}
+                    className="w-10 h-10 rounded-full bg-slate-100 hover:bg-rose-100 text-slate-600 hover:text-rose-600 border border-slate-200 flex items-center justify-center shrink-0 cursor-pointer transition-colors"
+                  >
+                    {deletingContactId === activeReq.id ? (
+                      <Loader2 className="w-5 h-5 animate-spin text-rose-600" />
+                    ) : (
+                      <Trash2 className="w-5 h-5" />
+                    )}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={closeBuyApplicantsFullScreen}
+                  aria-label="Close Chat"
+                  className="w-10 h-10 rounded-full bg-slate-100 hover:bg-slate-200 border border-slate-200 flex items-center justify-center shrink-0 cursor-pointer transition-colors"
+                >
+                  <X className="w-5 h-5 text-slate-700" />
+                </button>
+              </div>
             </div>
 
             {!currentUser ? (
@@ -13645,12 +13804,84 @@ export default function App() {
                   />
                 </div>
 
-                <div className="flex items-center justify-between px-3.5 py-2 rounded-xl bg-white/95 border border-slate-200 shadow-sm shrink-0">
-                  <p className="text-xs font-semibold uppercase tracking-wider text-slate-800">
-                    Contacts ({filteredContacts.length})
-                  </p>
-                  <p className="text-[11px] text-slate-500">Select a contact to start chatting</p>
-                </div>
+                {isDeleteMode ? (
+                  <div className="flex items-center justify-between px-3.5 py-2.5 rounded-2xl bg-rose-50 border border-rose-200 shadow-sm shrink-0 gap-2 flex-wrap animate-in fade-in slide-in-from-top-1 duration-150">
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          triggerClickSound();
+                          if (filteredContacts.length > 0 && selectedContactIds.size === filteredContacts.length) {
+                            setSelectedContactIds(new Set());
+                          } else {
+                            setSelectedContactIds(new Set(filteredContacts.map((c) => c.id)));
+                          }
+                        }}
+                        title={filteredContacts.length > 0 && selectedContactIds.size === filteredContacts.length ? 'Deselect All Contacts' : 'Select All Contacts'}
+                        aria-label={filteredContacts.length > 0 && selectedContactIds.size === filteredContacts.length ? 'Deselect All Contacts' : 'Select All Contacts'}
+                        className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-rose-200 bg-white hover:bg-rose-100/50 text-rose-900 text-xs font-semibold cursor-pointer transition-colors"
+                      >
+                        {filteredContacts.length > 0 && selectedContactIds.size === filteredContacts.length ? (
+                          <CheckSquare className="w-4 h-4 text-rose-600" />
+                        ) : (
+                          <Square className="w-4 h-4 text-rose-400" />
+                        )}
+                        <span>
+                          {filteredContacts.length > 0 && selectedContactIds.size === filteredContacts.length ? 'Deselect All' : 'Select All'}
+                        </span>
+                      </button>
+                      <span className="text-xs font-semibold text-rose-900">
+                        {selectedContactIds.size} of {filteredContacts.length} selected
+                      </span>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      {selectedContactIds.size > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => void handleRemoveSelectedContacts()}
+                          disabled={isBulkDeleting}
+                          title="Delete selected contacts"
+                          aria-label="Delete selected contacts"
+                          className="px-3.5 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer shadow-sm transition-all disabled:opacity-50"
+                        >
+                          {isBulkDeleting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Trash2 className="w-3.5 h-3.5" />}
+                          <span>Delete ({selectedContactIds.size})</span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          triggerClickSound();
+                          setIsDeleteMode(false);
+                          setSelectedContactIds(new Set());
+                        }}
+                        className="px-3 py-1.5 rounded-xl bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 text-xs font-medium cursor-pointer transition-colors"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="flex items-center justify-between px-3.5 py-2.5 rounded-2xl bg-white/95 border border-slate-200 shadow-sm shrink-0 gap-2">
+                    <p className="text-xs font-semibold uppercase tracking-wider text-slate-800">
+                      Contacts ({filteredContacts.length})
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        triggerClickSound();
+                        setIsDeleteMode(true);
+                      }}
+                      title="Select contacts to delete"
+                      aria-label="Select contacts to delete"
+                      className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-rose-50 text-slate-600 hover:text-rose-600 text-xs font-semibold cursor-pointer transition-colors border border-slate-200"
+                    >
+                      <Trash2 className="w-3.5 h-3.5 text-rose-500" />
+                      <span>Select to delete</span>
+                    </button>
+                  </div>
+                )}
 
                 <div className="flex-1 min-h-0 overflow-y-auto space-y-2.5 pr-0.5">
                   {filteredContacts.length === 0 ? (
@@ -13679,16 +13910,61 @@ export default function App() {
                       const isLastMine = Boolean(latestMsg && latestMsg.senderId === currentUser.uid);
 
                       return (
-                        <button
+                        <div
                           key={`contact-card-${req.id}`}
-                          type="button"
                           onClick={() => {
-                            triggerClickSound();
-                            setActiveBuyChatRequestId(req.id);
-                            setBuyChatError(null);
+                            if (isDeleteMode) {
+                              triggerClickSound();
+                              const next = new Set(selectedContactIds);
+                              if (next.has(req.id)) next.delete(req.id);
+                              else next.add(req.id);
+                              setSelectedContactIds(next);
+                            }
                           }}
-                          className="w-full text-left p-3.5 rounded-2xl bg-white/95 hover:bg-white border border-slate-200 text-slate-900 backdrop-blur-md transition-all cursor-pointer flex items-center gap-3.5 shadow-md"
+                          className={`w-full text-left p-3.5 rounded-2xl border backdrop-blur-md transition-all flex items-center gap-3 shadow-md ${
+                            isDeleteMode && selectedContactIds.has(req.id)
+                              ? 'bg-rose-50/90 border-rose-300 ring-2 ring-rose-500/20 text-slate-900 cursor-pointer'
+                              : isDeleteMode
+                              ? 'bg-white/95 hover:bg-rose-50/40 border-slate-200 text-slate-900 cursor-pointer'
+                              : 'bg-white/95 hover:bg-white border-slate-200 text-slate-900'
+                          }`}
                         >
+                          {isDeleteMode && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                triggerClickSound();
+                                const next = new Set(selectedContactIds);
+                                if (next.has(req.id)) next.delete(req.id);
+                                else next.add(req.id);
+                                setSelectedContactIds(next);
+                              }}
+                              title={selectedContactIds.has(req.id) ? `Deselect ${contactName}` : `Select ${contactName}`}
+                              aria-label={selectedContactIds.has(req.id) ? `Deselect ${contactName}` : `Select ${contactName}`}
+                              className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 cursor-pointer transition-all border ${
+                                selectedContactIds.has(req.id)
+                                  ? 'bg-rose-600 border-rose-600 text-white shadow-sm ring-2 ring-rose-500/25 scale-105'
+                                  : 'bg-white hover:bg-rose-50 border-slate-300 text-slate-400 hover:text-rose-600'
+                              }`}
+                            >
+                              {selectedContactIds.has(req.id) ? (
+                                <Check className="w-4 h-4 stroke-[2.5]" />
+                              ) : (
+                                <Circle className="w-4 h-4" />
+                              )}
+                            </button>
+                          )}
+                          <div
+                            onClick={() => {
+                              if (!isDeleteMode) {
+                                triggerClickSound();
+                                setActiveBuyChatRequestId(req.id);
+                                setBuyChatError(null);
+                              }
+                            }}
+                            className="flex items-center gap-3.5 flex-1 min-w-0 cursor-pointer"
+                          >
                           <div className="relative shrink-0">
                             {hasPhoto ? (
                               <img
@@ -13776,14 +14052,34 @@ export default function App() {
                             </div>
                           </div>
 
-                          {itemThumbUrl && (
-                            <img
-                              src={itemThumbUrl}
-                              alt={req.listingTitle}
-                              className="w-11 h-11 rounded-xl object-cover border border-slate-200 shrink-0"
-                            />
-                          )}
-                        </button>
+                          </div>
+
+                          <div className="flex items-center gap-2 shrink-0">
+                            {itemThumbUrl && (
+                              <img
+                                src={itemThumbUrl}
+                                alt={req.listingTitle}
+                                className="w-11 h-11 rounded-xl object-cover border border-slate-200 shrink-0 hidden sm:block"
+                              />
+                            )}
+                            {!isDeleteMode && (
+                              <button
+                                type="button"
+                                onClick={(e) => void handleRemoveContact(req.id, e)}
+                                disabled={deletingContactId === req.id}
+                                title="Remove Contact"
+                                aria-label="Remove Contact"
+                                className="w-8 h-8 rounded-full bg-slate-100 hover:bg-rose-100 text-slate-500 hover:text-rose-600 flex items-center justify-center shrink-0 cursor-pointer transition-colors"
+                              >
+                                {deletingContactId === req.id ? (
+                                  <Loader2 className="w-4 h-4 animate-spin text-rose-600" />
+                                ) : (
+                                  <Trash2 className="w-4 h-4" />
+                                )}
+                              </button>
+                            )}
+                          </div>
+                        </div>
                       );
                     })
                   )}
@@ -13873,6 +14169,23 @@ export default function App() {
                               <p className="text-[11px] text-slate-500 truncate">{req.listingTitle}</p>
                             )}
                           </div>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              void handleRemoveContact(req.id, e);
+                            }}
+                            disabled={deletingContactId === req.id}
+                            title={`Delete contact ${contactName}`}
+                            aria-label={`Delete contact ${contactName}`}
+                            className="w-7 h-7 rounded-lg bg-slate-100 hover:bg-rose-100 text-slate-400 hover:text-rose-600 flex items-center justify-center shrink-0 cursor-pointer transition-colors"
+                          >
+                            {deletingContactId === req.id ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin text-rose-600" />
+                            ) : (
+                              <Trash2 className="w-3.5 h-3.5" />
+                            )}
+                          </button>
                         </div>
                       </button>
                     );
@@ -14109,31 +14422,64 @@ export default function App() {
                         This buy request was declined — chat is closed.
                       </div>
                     ) : (
-                      <form onSubmit={(e) => void handleSendBuyChatMessage(e)} className="flex gap-2">
-                        <input
-                          type="text"
-                          maxLength={500}
-                          value={buyChatInput}
-                          onChange={(e) => handleBuyChatInputChange(e.target.value)}
-                          onBlur={() => {
-                            if (activeReq) void sendTypingStatus(activeReq, false);
-                          }}
-                          placeholder={`Message ${partnerName || 'user'} about ${activeReq.listingTitle}...`}
-                          className="flex-1 px-4 py-3 rounded-2xl bg-slate-100 focus:bg-white border border-slate-200 text-slate-900 placeholder-slate-400 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/30"
-                        />
-                        <button
-                          type="submit"
-                          disabled={!buyChatInput.trim() || isSendingBuyChat}
-                          className="px-4 py-3 rounded-2xl bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-sm font-semibold flex items-center gap-1.5 cursor-pointer transition-colors shrink-0"
-                        >
-                          {isSendingBuyChat ? (
-                            <Loader2 className="w-4 h-4 animate-spin" />
-                          ) : (
-                            <Send className="w-4 h-4" />
-                          )}
-                          <span className="hidden sm:inline">Send</span>
-                        </button>
-                      </form>
+                      <>
+                        {showEmojiPicker && (
+                          <div className="p-2.5 rounded-2xl bg-white border border-slate-200 shadow-lg grid grid-cols-8 gap-2 mb-2 animate-in fade-in zoom-in-95 duration-150">
+                            {['👍', '❤️', '😊', '🎉', '🔥', '👋', '🚀', '⭐', '💰', '✅', '🙏', '🙌', '🤝', '💡', '😎', '👏'].map((emoji) => (
+                              <button
+                                key={emoji}
+                                type="button"
+                                onClick={() => {
+                                  triggerClickSound();
+                                  setBuyChatInput((prev) => prev + emoji);
+                                  setShowEmojiPicker(false);
+                                }}
+                                className="w-9 h-9 rounded-xl hover:bg-slate-100 flex items-center justify-center text-lg cursor-pointer transition-transform hover:scale-110 active:scale-95"
+                              >
+                                {emoji}
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                        <form onSubmit={(e) => void handleSendBuyChatMessage(e)} className="flex gap-2 relative">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              triggerClickSound();
+                              setShowEmojiPicker((prev) => !prev);
+                            }}
+                            aria-label="Toggle Emoji Picker"
+                            className={`w-11 h-11 rounded-2xl flex items-center justify-center border cursor-pointer transition-colors shrink-0 ${
+                              showEmojiPicker ? 'bg-blue-50 text-blue-600 border-blue-300' : 'bg-slate-100 hover:bg-slate-200 text-slate-700 border-slate-200'
+                            }`}
+                          >
+                            <Smile className="w-5 h-5" />
+                          </button>
+                          <input
+                            type="text"
+                            maxLength={500}
+                            value={buyChatInput}
+                            onChange={(e) => handleBuyChatInputChange(e.target.value)}
+                            onBlur={() => {
+                              if (activeReq) void sendTypingStatus(activeReq, false);
+                            }}
+                            placeholder={`Message ${partnerName || 'user'} about ${activeReq.listingTitle}...`}
+                            className="flex-1 px-4 py-3 rounded-2xl bg-slate-100 focus:bg-white border border-slate-200 text-slate-900 placeholder-slate-400 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/30"
+                          />
+                          <button
+                            type="submit"
+                            disabled={!buyChatInput.trim() || isSendingBuyChat}
+                            className="px-4 py-3 rounded-2xl bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-sm font-semibold flex items-center gap-1.5 cursor-pointer transition-colors shrink-0"
+                          >
+                            {isSendingBuyChat ? (
+                              <Loader2 className="w-4 h-4 animate-spin" />
+                            ) : (
+                              <Send className="w-4 h-4" />
+                            )}
+                            <span className="hidden sm:inline">Send</span>
+                          </button>
+                        </form>
+                      </>
                     )}
                   </div>
                 </div>
