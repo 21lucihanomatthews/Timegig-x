@@ -1175,6 +1175,7 @@ export default function App() {
 
   // Create menu & pick-on-map mode
   const [activeOverlay, setActiveOverlay] = useState<CreateMenuSection>(null);
+  const [showStartupSplash, setShowStartupSplash] = useState(true);
   const [emptiedMenuIcon, setEmptiedMenuIcon] = useState<string | null>(null);
   const menuIconTimeoutRef = useRef<number | null>(null);
   const [pickingFor, setPickingFor] = useState<'post' | 'sell' | 'service' | null>(null);
@@ -1295,6 +1296,14 @@ export default function App() {
   const triggerClickSound = () => {
     playClickSound(soundEnabled);
   };
+
+  useEffect(() => {
+    if (!showStartupSplash) return;
+    const timer = window.setTimeout(() => {
+      setShowStartupSplash(false);
+    }, 5000);
+    return () => window.clearTimeout(timer);
+  }, [showStartupSplash]);
 
   useEffect(() => {
     if (activeOverlay !== 'menu') {
@@ -8258,6 +8267,27 @@ export default function App() {
         pickingFor || pickingOwnerDestForService ? 'creating-pin-mode' : ''
       }`}
     >
+      {/* Startup Splash Image Screen (Shown First on App Start) */}
+      {showStartupSplash && (
+        <div
+          onClick={() => {
+            triggerClickSound();
+            setShowStartupSplash(false);
+          }}
+          className="fixed inset-0 z-[1400] bg-slate-950 flex items-center justify-center cursor-pointer transition-opacity duration-500"
+        >
+          <img
+            src="/assets/aistudio/image_d346cace_8ac95b0d.jpg"
+            alt="TimeGig Splash"
+            referrerPolicy="no-referrer"
+            className="w-full h-full object-contain block bg-slate-950"
+          />
+          <div className="absolute bottom-8 left-1/2 -translate-x-1/2 px-6 py-3 rounded-full bg-slate-950/70 backdrop-blur-md border border-white/20 text-white text-xs font-medium tracking-wide shadow-2xl pointer-events-none">
+            Tap anywhere or wait 5s to enter map...
+          </div>
+        </div>
+      )}
+
       {/* Dismissible In-App Notification */}
       {appNotice && (
         <div
