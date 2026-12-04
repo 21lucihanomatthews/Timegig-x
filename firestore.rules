@@ -668,10 +668,12 @@ service cloud.firestore {
           'hiredByUserPhotoUrl',
           'hirerLat',
           'hirerLng',
+          'hirerLocationName',
           'providerLat',
           'providerLng',
           'providerUpdatedAt',
           'rating',
+          'ratingCount',
           'customStatus',
           'createdAt'
         ])
@@ -707,6 +709,10 @@ service cloud.firestore {
           && data.hirerLng >= -180
           && data.hirerLng <= 180
         ))
+        && (!('hirerLocationName' in data) || (
+          data.hirerLocationName is string
+          && data.hirerLocationName.size() <= 200
+        ))
         && (!('providerLat' in data) || (
           data.providerLat is number
           && data.providerLat >= -90
@@ -722,6 +728,10 @@ service cloud.firestore {
           data.rating is number
           && data.rating >= 0
           && data.rating <= 5
+        ))
+        && (!('ratingCount' in data) || (
+          data.ratingCount is int
+          && data.ratingCount >= 0
         ))
         && data.providerId is string
         && data.providerId.size() >= 1
@@ -776,18 +786,38 @@ service cloud.firestore {
           'hirerId',
           'hirerName',
           'hirerPhotoUrl',
+          'hirerPhone',
           'hirerLat',
           'hirerLng',
+          'hirerLocationName',
           'hireDate',
           'hireTime',
           'note',
           'status',
+          'cancelReason',
+          'cancelledBy',
+          'cancelledByUserId',
+          'cancelledByName',
+          'cancelledAt',
+          'providerTyping',
+          'providerTypingAt',
+          'hirerTyping',
+          'hirerTypingAt',
           'createdAt'
         ])
+        && (!('providerTyping' in data) || data.providerTyping is bool)
+        && (!('providerTypingAt' in data) || data.providerTypingAt is timestamp)
+        && (!('hirerTyping' in data) || data.hirerTyping is bool)
+        && (!('hirerTypingAt' in data) || data.hirerTypingAt is timestamp)
         && (!('hirerPhotoUrl' in data) || (
           data.hirerPhotoUrl is string
           && data.hirerPhotoUrl.size() <= 500
           && (data.hirerPhotoUrl == '' || data.hirerPhotoUrl.matches('^https://.*'))
+        ))
+        && (!('hirerPhone' in data) || (
+          data.hirerPhone is string
+          && data.hirerPhone.size() <= 30
+          && data.hirerPhone.matches('^[+0-9 ()\\-]{0,30}$')
         ))
         && (!('hirerLat' in data) || (
           data.hirerLat is number
@@ -798,6 +828,10 @@ service cloud.firestore {
           data.hirerLng is number
           && data.hirerLng >= -180
           && data.hirerLng <= 180
+        ))
+        && (!('hirerLocationName' in data) || (
+          data.hirerLocationName is string
+          && data.hirerLocationName.size() <= 200
         ))
         && data.serviceId is string
         && data.serviceId.size() >= 1
@@ -830,7 +864,97 @@ service cloud.firestore {
         && data.note is string
         && data.note.size() <= 300
         && data.status is string
-        && data.status in ['pending', 'accepted', 'declined', 'completed']
+        && data.status in ['pending', 'accepted', 'declined', 'completed', 'cancelled']
+        && (
+          data.status != 'cancelled'
+          ? (
+            !('cancelReason' in data)
+            && !('cancelledBy' in data)
+            && !('cancelledByUserId' in data)
+            && !('cancelledByName' in data)
+            && !('cancelledAt' in data)
+          )
+          : (
+            'cancelReason' in data
+            && data.cancelReason is string
+            && data.cancelReason.size() >= 1
+            && data.cancelReason.size() <= 300
+            && 'cancelledBy' in data
+            && data.cancelledBy is string
+            && data.cancelledBy in ['hirer', 'seeker']
+            && 'cancelledByUserId' in data
+            && data.cancelledByUserId is string
+            && data.cancelledByUserId.size() >= 1
+            && data.cancelledByUserId.size() <= 128
+            && 'cancelledByName' in data
+            && data.cancelledByName is string
+            && data.cancelledByName.size() >= 1
+            && data.cancelledByName.size() <= 80
+            && 'cancelledAt' in data
+            && data.cancelledAt is timestamp
+          )
+        )
+        && data.createdAt is timestamp;
+    }
+
+    function isValidServiceHireMessage(data) {
+      return data.keys().hasAll([
+          'requestId',
+          'serviceId',
+          'providerId',
+          'hirerId',
+          'senderId',
+          'senderName',
+          'senderRole',
+          'text',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'requestId',
+          'serviceId',
+          'providerId',
+          'hirerId',
+          'senderId',
+          'senderName',
+          'senderRole',
+          'senderPhotoUrl',
+          'text',
+          'receivedByRecipient',
+          'receivedAt',
+          'createdAt'
+        ])
+        && (!('senderPhotoUrl' in data) || (
+          data.senderPhotoUrl is string
+          && data.senderPhotoUrl.size() <= 500
+          && (data.senderPhotoUrl == '' || data.senderPhotoUrl.matches('^https://.*'))
+        ))
+        && (!('receivedByRecipient' in data) || data.receivedByRecipient is bool)
+        && (!('receivedAt' in data) || data.receivedAt is timestamp)
+        && data.requestId is string
+        && data.requestId.size() >= 1
+        && data.requestId.size() <= 128
+        && isValidId(data.requestId)
+        && data.serviceId is string
+        && data.serviceId.size() >= 1
+        && data.serviceId.size() <= 128
+        && isValidId(data.serviceId)
+        && data.providerId is string
+        && data.providerId.size() >= 1
+        && data.providerId.size() <= 128
+        && data.hirerId is string
+        && data.hirerId.size() >= 1
+        && data.hirerId.size() <= 128
+        && data.senderId is string
+        && data.senderId.size() >= 1
+        && data.senderId.size() <= 128
+        && data.senderName is string
+        && data.senderName.size() >= 1
+        && data.senderName.size() <= 80
+        && data.senderRole is string
+        && data.senderRole in ['seeker', 'hirer']
+        && data.text is string
+        && data.text.size() >= 1
+        && data.text.size() <= 500
         && data.createdAt is timestamp;
     }
 
@@ -1428,6 +1552,7 @@ service cloud.firestore {
         && incoming().hiredByUserId == ''
         && incoming().hiredByUserName == ''
         && incoming().rating == 0
+        && (!('ratingCount' in incoming()) || incoming().ratingCount == 0)
         && incoming().createdAt == request.time;
       allow update: if isVerifiedUser()
         && isValidId(serviceId)
@@ -1436,7 +1561,7 @@ service cloud.firestore {
         && incoming().providerId == existing().providerId
         && incoming().createdAt == existing().createdAt
         && (
-          // Tier 1: Provider actions (pause/resume/edit, accept pending hire request into in_progress, stream live GPS, mark completed, update custom status)
+          // Tier 1: Provider actions (pause/resume/edit, accept pending hire request into in_progress, stream live GPS, update custom status)
           (
             existing().providerId == request.auth.uid
             && (
@@ -1459,7 +1584,8 @@ service cloud.firestore {
                   'hiredByUserName',
                   'hiredByUserPhotoUrl',
                   'hirerLat',
-                  'hirerLng'
+                  'hirerLng',
+                  'hirerLocationName'
                 ])
               )
               ||
@@ -1488,6 +1614,7 @@ service cloud.firestore {
                   'providerPhotoUrl',
                   'hirerLat',
                   'hirerLng',
+                  'hirerLocationName',
                   'rating',
                   'providerLat',
                   'providerLng',
@@ -1513,36 +1640,37 @@ service cloud.firestore {
                 && incoming().diff(existing()).affectedKeys().hasOnly(['providerLat', 'providerLng', 'providerUpdatedAt'])
               )
               ||
-              // Action 1d: Provider marks service completed or resets to available
+              // Action 1d: Provider cancels in_progress gig with reason atomically with /serviceHireRequests/{serviceId}_{hirerId}
               (
                 existing().status == 'in_progress'
-                && incoming().status in ['completed', 'available']
+                && ('hiredByUserId' in existing())
+                && existing().hiredByUserId is string
+                && existing().hiredByUserId != ''
+                && incoming().status == 'available'
+                && incoming().hiredByUserId == ''
+                && incoming().hiredByUserName == ''
+                && incoming().hiredByUserPhotoUrl == ''
+                && incoming().hirerLocationName == ''
+                && incoming().customStatus == ''
+                && !('hirerLat' in incoming())
+                && !('hirerLng' in incoming())
                 && (!('providerPhotoUrl' in incoming()) || incoming().providerPhotoUrl == '' || ('providerPhotoUrl' in existing() && incoming().providerPhotoUrl == existing().providerPhotoUrl))
-                && (!('hiredByUserPhotoUrl' in incoming()) || incoming().hiredByUserPhotoUrl == '' || ('hiredByUserPhotoUrl' in existing() && incoming().hiredByUserPhotoUrl == existing().hiredByUserPhotoUrl))
                 && incoming().diff(existing()).affectedKeys().hasOnly([
                   'status',
-                  'providerPhotoUrl',
-                  'hiredByUserPhotoUrl',
-                  'customStatus',
                   'hiredByUserId',
                   'hiredByUserName',
+                  'hiredByUserPhotoUrl',
                   'hirerLat',
-                  'hirerLng'
+                  'hirerLng',
+                  'hirerLocationName',
+                  'customStatus',
+                  'providerPhotoUrl'
                 ])
-                && (
-                  !('hiredByUserId' in existing())
-                  || existing().hiredByUserId == ''
-                  || (
-                    exists(/databases/$(database)/documents/serviceHireRequests/$(serviceId + '_' + existing().hiredByUserId))
-                    && (
-                      get(/databases/$(database)/documents/serviceHireRequests/$(serviceId + '_' + existing().hiredByUserId)).data.status == 'completed'
-                      || (
-                        get(/databases/$(database)/documents/serviceHireRequests/$(serviceId + '_' + existing().hiredByUserId)).data.status == 'accepted'
-                        && getAfter(/databases/$(database)/documents/serviceHireRequests/$(serviceId + '_' + existing().hiredByUserId)).data.status == 'completed'
-                      )
-                    )
-                  )
-                )
+                && exists(/databases/$(database)/documents/serviceHireRequests/$(serviceId + '_' + existing().hiredByUserId))
+                && get(/databases/$(database)/documents/serviceHireRequests/$(serviceId + '_' + existing().hiredByUserId)).data.status == 'accepted'
+                && getAfter(/databases/$(database)/documents/serviceHireRequests/$(serviceId + '_' + existing().hiredByUserId)).data.status == 'cancelled'
+                && getAfter(/databases/$(database)/documents/serviceHireRequests/$(serviceId + '_' + existing().hiredByUserId)).data.cancelledBy == 'seeker'
+                && getAfter(/databases/$(database)/documents/serviceHireRequests/$(serviceId + '_' + existing().hiredByUserId)).data.cancelledByUserId == request.auth.uid
               )
               ||
               // Action 1e: Provider updates custom status while in_progress, available, or paused
@@ -1563,26 +1691,81 @@ service cloud.firestore {
             && existing().hiredByUserId == request.auth.uid
             && existing().status == 'in_progress'
             && incoming().status in ['completed', 'available']
-            && incoming().rating is int
+            && incoming().rating is number
             && incoming().rating >= 1
             && incoming().rating <= 5
+            && (!('ratingCount' in incoming()) || (incoming().ratingCount is int && incoming().ratingCount >= 1))
             && (!('providerPhotoUrl' in incoming()) || incoming().providerPhotoUrl == '' || ('providerPhotoUrl' in existing() && incoming().providerPhotoUrl == existing().providerPhotoUrl))
             && (!('hiredByUserPhotoUrl' in incoming()) || incoming().hiredByUserPhotoUrl == '' || ('hiredByUserPhotoUrl' in existing() && incoming().hiredByUserPhotoUrl == existing().hiredByUserPhotoUrl))
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'status',
               'rating',
+              'ratingCount',
               'providerPhotoUrl',
               'hiredByUserPhotoUrl',
               'hiredByUserId',
               'hiredByUserName',
               'customStatus',
               'hirerLat',
-              'hirerLng'
+              'hirerLng',
+              'hirerLocationName'
             ])
             && exists(/databases/$(database)/documents/serviceHireRequests/$(serviceId + '_' + request.auth.uid))
             && get(/databases/$(database)/documents/serviceHireRequests/$(serviceId + '_' + request.auth.uid)).data.status == 'accepted'
             && getAfter(/databases/$(database)/documents/serviceHireRequests/$(serviceId + '_' + request.auth.uid)).data.status == 'completed'
-            && existsAfter(/databases/$(database)/documents/serviceRatings/$(serviceId))
+            && existsAfter(/databases/$(database)/documents/serviceRatings/$(serviceId + '_' + request.auth.uid))
+          )
+          ||
+          // Tier 2b: Hiring user updates gig destination coordinates/name while in_progress
+          (
+            ('hiredByUserId' in existing())
+            && existing().hiredByUserId == request.auth.uid
+            && existing().status == 'in_progress'
+            && incoming().status == 'in_progress'
+            && incoming().hiredByUserId == existing().hiredByUserId
+            && incoming().hirerLat is number
+            && incoming().hirerLat >= -90
+            && incoming().hirerLat <= 90
+            && incoming().hirerLng is number
+            && incoming().hirerLng >= -180
+            && incoming().hirerLng <= 180
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'hirerLat',
+              'hirerLng',
+              'hirerLocationName'
+            ])
+          )
+          ||
+          // Tier 2c: Hiring user cancels in_progress gig with reason atomically with /serviceHireRequests/{serviceId}_{uid}
+          (
+            ('hiredByUserId' in existing())
+            && existing().hiredByUserId == request.auth.uid
+            && existing().status == 'in_progress'
+            && incoming().status == 'available'
+            && incoming().hiredByUserId == ''
+            && incoming().hiredByUserName == ''
+            && incoming().hiredByUserPhotoUrl == ''
+            && incoming().hirerLocationName == ''
+            && incoming().customStatus == ''
+            && !('hirerLat' in incoming())
+            && !('hirerLng' in incoming())
+            && (!('providerPhotoUrl' in incoming()) || incoming().providerPhotoUrl == '' || ('providerPhotoUrl' in existing() && incoming().providerPhotoUrl == existing().providerPhotoUrl))
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status',
+              'hiredByUserId',
+              'hiredByUserName',
+              'hiredByUserPhotoUrl',
+              'hirerLat',
+              'hirerLng',
+              'hirerLocationName',
+              'customStatus',
+              'providerPhotoUrl'
+            ])
+            && exists(/databases/$(database)/documents/serviceHireRequests/$(serviceId + '_' + request.auth.uid))
+            && get(/databases/$(database)/documents/serviceHireRequests/$(serviceId + '_' + request.auth.uid)).data.status == 'accepted'
+            && getAfter(/databases/$(database)/documents/serviceHireRequests/$(serviceId + '_' + request.auth.uid)).data.status == 'cancelled'
+            && getAfter(/databases/$(database)/documents/serviceHireRequests/$(serviceId + '_' + request.auth.uid)).data.cancelledBy == 'hirer'
+            && getAfter(/databases/$(database)/documents/serviceHireRequests/$(serviceId + '_' + request.auth.uid)).data.cancelledByUserId == request.auth.uid
           )
         );
       allow delete: if isVerifiedUser()
@@ -1604,6 +1787,10 @@ service cloud.firestore {
         && incoming().providerId != request.auth.uid
         && hireRequestId == incoming().serviceId + '_' + request.auth.uid
         && incoming().status == 'pending'
+        && (!('providerTyping' in incoming()) || incoming().providerTyping == false)
+        && !('providerTypingAt' in incoming())
+        && (!('hirerTyping' in incoming()) || incoming().hirerTyping == false)
+        && !('hirerTypingAt' in incoming())
         && incoming().createdAt == request.time
         && exists(/databases/$(database)/documents/services/$(incoming().serviceId))
         && get(/databases/$(database)/documents/services/$(incoming().serviceId)).data.status == 'available'
@@ -1653,11 +1840,14 @@ service cloud.firestore {
             && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'hirerPhotoUrl'])
           )
           ||
-          // Tier 1c: Provider completes accepted request atomically with /services/{serviceId} -> completed
+          // Tier 1c: Provider cancels an accepted gig with required reason atomically with /services/{serviceId}
           (
             existing().providerId == request.auth.uid
             && existing().status == 'accepted'
-            && incoming().status == 'completed'
+            && incoming().status == 'cancelled'
+            && incoming().cancelledBy == 'seeker'
+            && incoming().cancelledByUserId == request.auth.uid
+            && incoming().cancelledAt == request.time
             && incoming().serviceTitle == existing().serviceTitle
             && incoming().rate == existing().rate
             && incoming().providerName == existing().providerName
@@ -1667,14 +1857,23 @@ service cloud.firestore {
             && incoming().note == existing().note
             && incoming().createdAt == existing().createdAt
             && (!('hirerPhotoUrl' in incoming()) || incoming().hirerPhotoUrl == '' || ('hirerPhotoUrl' in existing() && incoming().hirerPhotoUrl == existing().hirerPhotoUrl))
-            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'hirerPhotoUrl'])
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status',
+              'cancelReason',
+              'cancelledBy',
+              'cancelledByUserId',
+              'cancelledByName',
+              'cancelledAt',
+              'hirerPhotoUrl'
+            ])
             && exists(/databases/$(database)/documents/services/$(existing().serviceId))
             && get(/databases/$(database)/documents/services/$(existing().serviceId)).data.status == 'in_progress'
-            && get(/databases/$(database)/documents/services/$(existing().serviceId)).data.providerId == request.auth.uid
-            && getAfter(/databases/$(database)/documents/services/$(existing().serviceId)).data.status in ['completed', 'available']
+            && get(/databases/$(database)/documents/services/$(existing().serviceId)).data.hiredByUserId == existing().hirerId
+            && getAfter(/databases/$(database)/documents/services/$(existing().serviceId)).data.status == 'available'
+            && getAfter(/databases/$(database)/documents/services/$(existing().serviceId)).data.hiredByUserId == ''
           )
           ||
-          // Tier 2: Hirer completes accepted request atomically with /services/{serviceId} -> completed/available and /serviceRatings/{serviceId}
+          // Tier 2: Hirer completes accepted request atomically with /services/{serviceId} -> completed/available and /serviceRatings/{serviceId}_{hirerId}
           (
             existing().hirerId == request.auth.uid
             && existing().status == 'accepted'
@@ -1693,13 +1892,51 @@ service cloud.firestore {
             && get(/databases/$(database)/documents/services/$(existing().serviceId)).data.status == 'in_progress'
             && get(/databases/$(database)/documents/services/$(existing().serviceId)).data.hiredByUserId == request.auth.uid
             && getAfter(/databases/$(database)/documents/services/$(existing().serviceId)).data.status in ['completed', 'available']
-            && existsAfter(/databases/$(database)/documents/serviceRatings/$(existing().serviceId))
+            && existsAfter(/databases/$(database)/documents/serviceRatings/$(existing().serviceId + '_' + request.auth.uid))
           )
           ||
-          // Tier 3: Hirer re-requests a declined or completed service while it is available
+          // Tier 2b: Hirer cancels a pending or accepted gig with required reason (accepted requires atomic /services revert)
           (
             existing().hirerId == request.auth.uid
-            && existing().status in ['declined', 'completed']
+            && existing().status in ['pending', 'accepted']
+            && incoming().status == 'cancelled'
+            && incoming().cancelledBy == 'hirer'
+            && incoming().cancelledByUserId == request.auth.uid
+            && incoming().cancelledAt == request.time
+            && incoming().serviceTitle == existing().serviceTitle
+            && incoming().rate == existing().rate
+            && incoming().providerName == existing().providerName
+            && incoming().hirerName == existing().hirerName
+            && incoming().hireDate == existing().hireDate
+            && incoming().hireTime == existing().hireTime
+            && incoming().note == existing().note
+            && incoming().createdAt == existing().createdAt
+            && (!('hirerPhotoUrl' in incoming()) || incoming().hirerPhotoUrl == '' || ('hirerPhotoUrl' in existing() && incoming().hirerPhotoUrl == existing().hirerPhotoUrl))
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status',
+              'cancelReason',
+              'cancelledBy',
+              'cancelledByUserId',
+              'cancelledByName',
+              'cancelledAt',
+              'hirerPhotoUrl'
+            ])
+            && (
+              existing().status == 'pending'
+              || (
+                exists(/databases/$(database)/documents/services/$(existing().serviceId))
+                && get(/databases/$(database)/documents/services/$(existing().serviceId)).data.status == 'in_progress'
+                && get(/databases/$(database)/documents/services/$(existing().serviceId)).data.hiredByUserId == request.auth.uid
+                && getAfter(/databases/$(database)/documents/services/$(existing().serviceId)).data.status == 'available'
+                && getAfter(/databases/$(database)/documents/services/$(existing().serviceId)).data.hiredByUserId == ''
+              )
+            )
+          )
+          ||
+          // Tier 3: Hirer re-requests a declined, completed, or cancelled service while it is available
+          (
+            existing().hirerId == request.auth.uid
+            && existing().status in ['declined', 'completed', 'cancelled']
             && incoming().status == 'pending'
             && incoming().createdAt == request.time
             && incoming().diff(existing()).affectedKeys().hasOnly([
@@ -1712,18 +1949,138 @@ service cloud.firestore {
               'status',
               'hirerName',
               'hirerPhotoUrl',
+              'hirerPhone',
               'hirerLat',
               'hirerLng',
+              'hirerLocationName',
+              'cancelReason',
+              'cancelledBy',
+              'cancelledByUserId',
+              'cancelledByName',
+              'cancelledAt',
+              'providerTyping',
+              'providerTypingAt',
+              'hirerTyping',
+              'hirerTypingAt',
               'createdAt'
             ])
             && exists(/databases/$(database)/documents/services/$(existing().serviceId))
             && get(/databases/$(database)/documents/services/$(existing().serviceId)).data.status == 'available'
           )
+          ||
+          // Tier 4a: Seeker (service provider) updates real-time typing status in chat
+          (
+            existing().providerId == request.auth.uid
+            && existing().status in ['pending', 'accepted']
+            && incoming().status == existing().status
+            && incoming().serviceTitle == existing().serviceTitle
+            && incoming().rate == existing().rate
+            && incoming().providerName == existing().providerName
+            && incoming().hirerName == existing().hirerName
+            && incoming().hireDate == existing().hireDate
+            && incoming().hireTime == existing().hireTime
+            && incoming().note == existing().note
+            && incoming().createdAt == existing().createdAt
+            && incoming().providerTyping is bool
+            && incoming().providerTypingAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly(['providerTyping', 'providerTypingAt'])
+          )
+          ||
+          // Tier 4b: Hiring user updates real-time typing status in chat
+          (
+            existing().hirerId == request.auth.uid
+            && existing().status in ['pending', 'accepted']
+            && incoming().status == existing().status
+            && incoming().serviceTitle == existing().serviceTitle
+            && incoming().rate == existing().rate
+            && incoming().providerName == existing().providerName
+            && incoming().hirerName == existing().hirerName
+            && incoming().hireDate == existing().hireDate
+            && incoming().hireTime == existing().hireTime
+            && incoming().note == existing().note
+            && incoming().createdAt == existing().createdAt
+            && incoming().hirerTyping is bool
+            && incoming().hirerTypingAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly(['hirerTyping', 'hirerTypingAt'])
+          )
         );
-      allow delete: if isVerifiedUser()
+      allow delete: if isSignedIn()
         && isValidId(hireRequestId)
-        && existing().hirerId == request.auth.uid
-        && existing().status in ['pending', 'declined'];
+        && (existing().hirerId == request.auth.uid || existing().providerId == request.auth.uid)
+        && existing().status in ['pending', 'declined', 'cancelled', 'completed'];
+
+      match /messages/{messageId} {
+        allow get: if isSignedIn()
+          && isValidId(hireRequestId)
+          && isValidId(messageId)
+          && (existing().hirerId == request.auth.uid || existing().providerId == request.auth.uid)
+          && exists(/databases/$(database)/documents/serviceHireRequests/$(hireRequestId))
+          && (
+            get(/databases/$(database)/documents/serviceHireRequests/$(hireRequestId)).data.hirerId == request.auth.uid
+            || get(/databases/$(database)/documents/serviceHireRequests/$(hireRequestId)).data.providerId == request.auth.uid
+          );
+        allow list: if isSignedIn()
+          && (existing().hirerId == request.auth.uid || existing().providerId == request.auth.uid);
+        allow create: if isVerifiedUser()
+          && isValidId(hireRequestId)
+          && isValidId(messageId)
+          && isValidServiceHireMessage(incoming())
+          && incoming().requestId == hireRequestId
+          && incoming().senderId == request.auth.uid
+          && (!('receivedByRecipient' in incoming()) || incoming().receivedByRecipient == false)
+          && !('receivedAt' in incoming())
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/serviceHireRequests/$(hireRequestId))
+          && get(/databases/$(database)/documents/serviceHireRequests/$(hireRequestId)).data.status in ['pending', 'accepted']
+          && incoming().serviceId == get(/databases/$(database)/documents/serviceHireRequests/$(hireRequestId)).data.serviceId
+          && incoming().providerId == get(/databases/$(database)/documents/serviceHireRequests/$(hireRequestId)).data.providerId
+          && incoming().hirerId == get(/databases/$(database)/documents/serviceHireRequests/$(hireRequestId)).data.hirerId
+          && (
+            (
+              request.auth.uid == get(/databases/$(database)/documents/serviceHireRequests/$(hireRequestId)).data.providerId
+              && incoming().senderRole == 'seeker'
+            )
+            ||
+            (
+              request.auth.uid == get(/databases/$(database)/documents/serviceHireRequests/$(hireRequestId)).data.hirerId
+              && incoming().senderRole == 'hirer'
+            )
+          );
+        allow update: if isVerifiedUser()
+          && isValidId(hireRequestId)
+          && isValidId(messageId)
+          && isValidServiceHireMessage(incoming())
+          && incoming().requestId == existing().requestId
+          && incoming().serviceId == existing().serviceId
+          && incoming().providerId == existing().providerId
+          && incoming().hirerId == existing().hirerId
+          && incoming().senderId == existing().senderId
+          && incoming().senderName == existing().senderName
+          && incoming().senderRole == existing().senderRole
+          && incoming().text == existing().text
+          && incoming().createdAt == existing().createdAt
+          && (
+            (existing().senderRole == 'seeker' && request.auth.uid == existing().hirerId)
+            || (existing().senderRole == 'hirer' && request.auth.uid == existing().providerId)
+          )
+          && (!('receivedByRecipient' in existing()) || existing().receivedByRecipient == false)
+          && incoming().receivedByRecipient == true
+          && incoming().receivedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['receivedByRecipient', 'receivedAt'])
+          && exists(/databases/$(database)/documents/serviceHireRequests/$(hireRequestId))
+          && (
+            get(/databases/$(database)/documents/serviceHireRequests/$(hireRequestId)).data.hirerId == request.auth.uid
+            || get(/databases/$(database)/documents/serviceHireRequests/$(hireRequestId)).data.providerId == request.auth.uid
+          );
+        allow delete: if isSignedIn()
+          && isValidId(hireRequestId)
+          && isValidId(messageId)
+          && (
+            existing().hirerId == request.auth.uid
+            || existing().providerId == request.auth.uid
+            || existing().senderId == request.auth.uid
+          );
+      }
     }
 
     match /serviceRatings/{ratingId} {
@@ -1735,7 +2092,7 @@ service cloud.firestore {
       allow create: if isVerifiedUser()
         && isValidId(ratingId)
         && isValidServiceRating(incoming())
-        && ratingId == incoming().serviceId
+        && ratingId == incoming().serviceId + '_' + request.auth.uid
         && incoming().fromUserId == request.auth.uid
         && incoming().toUserId != request.auth.uid
         && incoming().createdAt == request.time
@@ -1744,8 +2101,26 @@ service cloud.firestore {
         && get(/databases/$(database)/documents/services/$(incoming().serviceId)).data.status == 'in_progress'
         && get(/databases/$(database)/documents/services/$(incoming().serviceId)).data.providerId == incoming().toUserId
         && getAfter(/databases/$(database)/documents/services/$(incoming().serviceId)).data.status in ['completed', 'available']
-        && getAfter(/databases/$(database)/documents/services/$(incoming().serviceId)).data.rating == incoming().stars;
-      allow update: if false;
+        && getAfter(/databases/$(database)/documents/services/$(incoming().serviceId)).data.rating is number
+        && getAfter(/databases/$(database)/documents/services/$(incoming().serviceId)).data.rating >= 1
+        && getAfter(/databases/$(database)/documents/services/$(incoming().serviceId)).data.rating <= 5;
+      allow update: if isVerifiedUser()
+        && isValidId(ratingId)
+        && isValidServiceRating(incoming())
+        && ratingId == incoming().serviceId + '_' + request.auth.uid
+        && existing().fromUserId == request.auth.uid
+        && incoming().fromUserId == request.auth.uid
+        && incoming().toUserId == existing().toUserId
+        && incoming().serviceId == existing().serviceId
+        && incoming().createdAt == request.time
+        && exists(/databases/$(database)/documents/services/$(incoming().serviceId))
+        && get(/databases/$(database)/documents/services/$(incoming().serviceId)).data.hiredByUserId == request.auth.uid
+        && get(/databases/$(database)/documents/services/$(incoming().serviceId)).data.status == 'in_progress'
+        && get(/databases/$(database)/documents/services/$(incoming().serviceId)).data.providerId == incoming().toUserId
+        && getAfter(/databases/$(database)/documents/services/$(incoming().serviceId)).data.status in ['completed', 'available']
+        && getAfter(/databases/$(database)/documents/services/$(incoming().serviceId)).data.rating is number
+        && getAfter(/databases/$(database)/documents/services/$(incoming().serviceId)).data.rating >= 1
+        && getAfter(/databases/$(database)/documents/services/$(incoming().serviceId)).data.rating <= 5;
       allow delete: if false;
     }
   }

@@ -15,6 +15,7 @@ import {
   Globe,
   LocateFixed,
   Menu,
+  MoreVertical,
   PenSquare,
   Tag,
   User as UserIcon,
@@ -54,16 +55,38 @@ import {
   History,
   UserSearch,
   MessageCircle,
+  Phone,
   Send,
   ImagePlus,
   CheckCheck,
   Wrench,
   Inbox,
+  ChevronLeft,
   ChevronRight,
+  Store,
   Smile,
   CheckSquare,
   Square,
   Circle,
+  ArrowUp,
+  ArrowUpLeft,
+  ArrowUpRight,
+  CornerUpLeft,
+  CornerUpRight,
+  ShieldAlert,
+  PhoneCall,
+  Siren,
+  Hospital,
+  Flame,
+  Hammer,
+  Scissors,
+  Paintbrush,
+  Ruler,
+  HardHat,
+  Compass,
+  Cog,
+  Zap,
+  BellRing,
 } from 'lucide-react';
 import {
   createUserWithEmailAndPassword,
@@ -112,8 +135,18 @@ import {
   playApplicantAlertSound,
   playCelebrationSound,
   playClickSound,
+  primeSpeechVoices,
+  speakFemaleVoice,
+  startViewingAlarmSound,
+  stopViewingAlarmSound,
+  isViewingAlarmPlaying,
   unlockAudioContext,
 } from './utils/sound';
+import {
+  fetchNearbyEmergencyServices,
+  getEmergencyHotlinesForCountry,
+  NearbyEmergencyPlace,
+} from './utils/emergency';
 import {
   extractErrorDetails,
   formatUserFriendlyError,
@@ -291,9 +324,11 @@ interface ServiceOffer {
   hiredByUserPhotoUrl: string;
   hirerLat: number | null;
   hirerLng: number | null;
+  hirerLocationName?: string;
   providerLat: number | null;
   providerLng: number | null;
   rating: number;
+  ratingCount?: number;
   createdAtMs?: number;
 }
 
@@ -307,12 +342,39 @@ interface ServiceHireRequest {
   hirerId: string;
   hirerName: string;
   hirerPhotoUrl: string;
+  hirerPhone?: string;
   hirerLat: number | null;
   hirerLng: number | null;
+  hirerLocationName?: string;
   hireDate: string;
   hireTime: string;
   note: string;
-  status: 'pending' | 'accepted' | 'declined' | 'completed';
+  status: 'pending' | 'accepted' | 'declined' | 'completed' | 'cancelled';
+  cancelReason?: string;
+  cancelledBy?: 'hirer' | 'seeker';
+  cancelledByUserId?: string;
+  cancelledByName?: string;
+  cancelledAtMs?: number;
+  providerTyping?: boolean;
+  providerTypingAtMs?: number;
+  hirerTyping?: boolean;
+  hirerTypingAtMs?: number;
+  createdAtMs?: number;
+}
+
+interface ServiceHireMessage {
+  id: string;
+  requestId: string;
+  serviceId: string;
+  providerId: string;
+  hirerId: string;
+  senderId: string;
+  senderName: string;
+  senderRole: 'seeker' | 'hirer';
+  senderPhotoUrl: string;
+  text: string;
+  receivedByRecipient?: boolean;
+  receivedAtMs?: number;
   createdAtMs?: number;
 }
 
@@ -631,19 +693,19 @@ function buildRoadArrowIcon(bearingDeg: number, color: string): L.DivIcon {
     className: 'custom-road-arrow-marker',
     html: `
       <div style="
-        width: 20px;
-        height: 20px;
+        width: 24px;
+        height: 24px;
         border-radius: 9999px;
-        background: #ffffff;
-        border: 2px solid ${color};
-        box-shadow: 0 2px 6px rgba(15, 23, 42, 0.35);
+        background: ${color};
+        border: 2.5px solid #ffffff;
+        box-shadow: 0 2px 8px rgba(15, 23, 42, 0.42);
         display: flex;
         align-items: center;
         justify-content: center;
         transform: translate(-50%, -50%) rotate(${bearingDeg.toFixed(1)}deg);
         pointer-events: none;
       ">
-        <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="${color}" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round">
           <path d="M12 19V5" />
           <path d="m5 12 7-7 7 7" />
         </svg>
@@ -652,6 +714,34 @@ function buildRoadArrowIcon(bearingDeg: number, color: string): L.DivIcon {
     iconSize: [0, 0],
     iconAnchor: [0, 0],
   });
+}
+
+function renderDirectionArrowIcon(
+  maneuverType?: string,
+  maneuverModifier?: string,
+  className = 'w-5 h-5'
+) {
+  const type = (maneuverType || '').toLowerCase();
+  const mod = (maneuverModifier || '').toLowerCase();
+  if (type === 'arrive') {
+    return <MapPin className={className} />;
+  }
+  if (mod.includes('uturn') || type === 'uturn') {
+    return <RotateCcw className={className} />;
+  }
+  if (mod === 'slight left') {
+    return <ArrowUpLeft className={className} />;
+  }
+  if (mod === 'left' || mod === 'sharp left') {
+    return <CornerUpLeft className={className} />;
+  }
+  if (mod === 'slight right') {
+    return <ArrowUpRight className={className} />;
+  }
+  if (mod === 'right' || mod === 'sharp right') {
+    return <CornerUpRight className={className} />;
+  }
+  return <ArrowUp className={className} />;
 }
 
 function buildOwnerDestinationIcon(
@@ -698,6 +788,83 @@ function buildOwnerDestinationIcon(
     iconSize: [0, 0],
     iconAnchor: [0, 0],
   });
+}
+
+function buildGigPostDestinationIcon(
+  color: string,
+  gigTitle: string,
+  locationName: string,
+  rate?: string
+): L.DivIcon {
+  const shortTitle =
+    gigTitle.length > 22 ? `${gigTitle.slice(0, 21)}…` : gigTitle;
+  const shortLoc =
+    locationName.length > 28 ? `${locationName.slice(0, 27)}…` : locationName;
+  return L.divIcon({
+    className: 'custom-gig-post-dest-marker',
+    html: `
+      <div style="display:flex;flex-direction:column;align-items:center;transform:translate(-50%,-100%);pointer-events:auto;cursor:pointer;">
+        <div style="
+          margin-bottom:4px;
+          background:#ffffff;
+          color:#0f172a;
+          border:2px solid ${color};
+          border-radius:12px;
+          padding:4px 8px;
+          font-family:sans-serif;
+          box-shadow:0 4px 12px rgba(0,0,0,0.28);
+          white-space:nowrap;
+          text-align:center;
+        ">
+          <div style="font-size:8px;font-weight:800;letter-spacing:0.05em;text-transform:uppercase;color:${color};line-height:1.1;">
+            Gig Post${rate ? ` • ${escapeHtml(rate)}` : ''}
+          </div>
+          <div style="font-size:10px;font-weight:700;color:#0f172a;line-height:1.2;margin-top:1px;">
+            ${escapeHtml(shortTitle)}
+          </div>
+          <div style="font-size:9px;font-weight:500;color:#475569;line-height:1.2;">
+            ${escapeHtml(shortLoc)}
+          </div>
+        </div>
+        <div style="
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          width: 28px;
+          height: 28px;
+          background: ${color};
+          color: #ffffff;
+          border: 2px solid #ffffff;
+          border-radius: 50% 50% 50% 0;
+          transform: rotate(-45deg);
+          box-shadow: 0 3px 10px rgba(0,0,0,0.4);
+        ">
+          <div style="transform: rotate(45deg); font-weight: bold; font-size: 11px;">★</div>
+        </div>
+      </div>
+    `,
+    iconSize: [0, 0],
+    iconAnchor: [0, 0],
+  });
+}
+
+function sanitizePhoneInput(raw: string): string {
+  return raw.replace(/[^+0-9 ()-]/g, '').slice(0, 30);
+}
+
+function normalizePhoneForTel(raw?: string): string {
+  if (!raw) return '';
+  const trimmed = raw.trim();
+  const hasPlus = trimmed.startsWith('+');
+  const digits = trimmed.replace(/\D/g, '');
+  if (digits.length < 5) return '';
+  return hasPlus ? `+${digits}` : digits;
+}
+
+function normalizePhoneForWhatsApp(raw?: string): string {
+  if (!raw) return '';
+  const digits = raw.replace(/\D/g, '');
+  return digits.length >= 5 ? digits : '';
 }
 
 function buildSeekerPostOriginIcon(
@@ -872,6 +1039,59 @@ function getSeekerTradeMeta(title: string, skills: string): { category: string; 
   };
 }
 
+const FLOATING_TOOLS_ITEMS = [
+  { icon: Wrench, top: '6%', left: '7%', size: 34, delay: '0s', dur: '10s', rot: '15deg', col: 'text-cyan-500/35' },
+  { icon: Hammer, top: '14%', left: '86%', size: 38, delay: '1.2s', dur: '12s', rot: '-20deg', col: 'text-amber-500/35' },
+  { icon: Scissors, top: '24%', left: '16%', size: 28, delay: '2.5s', dur: '9s', rot: '45deg', col: 'text-rose-500/30' },
+  { icon: Paintbrush, top: '20%', left: '50%', size: 34, delay: '0.8s', dur: '13s', rot: '-12deg', col: 'text-blue-500/35' },
+  { icon: Ruler, top: '35%', left: '90%', size: 32, delay: '3.1s', dur: '10s', rot: '30deg', col: 'text-emerald-500/30' },
+  { icon: HardHat, top: '42%', left: '5%', size: 40, delay: '1.7s', dur: '11s', rot: '-15deg', col: 'text-amber-500/35' },
+  { icon: Cog, top: '52%', left: '80%', size: 38, delay: '0.4s', dur: '15s', rot: '60deg', col: 'text-slate-400/35' },
+  { icon: Zap, top: '60%', left: '22%', size: 30, delay: '2.9s', dur: '8s', rot: '10deg', col: 'text-amber-400/35' },
+  { icon: Briefcase, top: '70%', left: '89%', size: 36, delay: '1.5s', dur: '12s', rot: '-25deg', col: 'text-blue-500/30' },
+  { icon: Compass, top: '76%', left: '12%', size: 34, delay: '3.7s', dur: '11s', rot: '20deg', col: 'text-indigo-500/30' },
+  { icon: Sparkles, top: '84%', left: '64%', size: 28, delay: '0.2s', dur: '9s', rot: '0deg', col: 'text-amber-400/35' },
+  { icon: Wrench, top: '88%', left: '38%', size: 32, delay: '2.1s', dur: '11s', rot: '-40deg', col: 'text-emerald-500/30' },
+  { icon: Hammer, top: '48%', left: '44%', size: 30, delay: '1.9s', dur: '13s', rot: '18deg', col: 'text-cyan-500/30' },
+  { icon: Cog, top: '10%', left: '34%', size: 26, delay: '4.2s', dur: '14s', rot: '-35deg', col: 'text-blue-500/28' },
+  { icon: Scissors, top: '66%', left: '54%', size: 30, delay: '2.8s', dur: '10s', rot: '-18deg', col: 'text-rose-500/30' },
+  { icon: Ruler, top: '5%', left: '70%', size: 32, delay: '3.4s', dur: '11s', rot: '-45deg', col: 'text-teal-500/30' },
+  { icon: Paintbrush, top: '92%', left: '82%', size: 32, delay: '1.1s', dur: '12s', rot: '25deg', col: 'text-purple-500/30' },
+  { icon: HardHat, top: '34%', left: '66%', size: 34, delay: '2.3s', dur: '11s', rot: '15deg', col: 'text-amber-500/30' },
+  { icon: Zap, top: '92%', left: '16%', size: 28, delay: '0.9s', dur: '8s', rot: '-15deg', col: 'text-amber-400/35' },
+  { icon: Briefcase, top: '6%', left: '93%', size: 30, delay: '3.0s', dur: '13s', rot: '12deg', col: 'text-slate-500/28' },
+];
+
+function FloatingToolsWallpaper({ className = '' }: { className?: string }) {
+  return (
+    <div
+      aria-hidden="true"
+      className={`absolute inset-0 overflow-hidden pointer-events-none select-none z-0 ${className}`}
+    >
+      {FLOATING_TOOLS_ITEMS.map((item, idx) => {
+        const Icon = item.icon;
+        const animName =
+          idx % 3 === 0 ? 'floatToolSlow' : idx % 3 === 1 ? 'floatToolMedium' : 'floatToolFast';
+        return (
+          <div
+            key={`floating-tool-${idx}`}
+            className={`absolute ${item.col} transition-transform drop-shadow-[0_2px_8px_rgba(0,0,0,0.06)]`}
+            style={{
+              top: item.top,
+              left: item.left,
+              animation: `${animName} ${item.dur} ease-in-out infinite`,
+              animationDelay: item.delay,
+              transform: `rotate(${item.rot})`,
+            }}
+          >
+            <Icon style={{ width: item.size, height: item.size }} strokeWidth={1.8} />
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 const SEEKER_LOGO_SVG =
   '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/><circle cx="11" cy="9" r="2"/><path d="M8.5 14.5c.6-1.2 1.5-1.8 2.5-1.8s1.9.6 2.5 1.8"/></svg>';
 
@@ -957,9 +1177,11 @@ function parseServiceDoc(id: string, data: Record<string, unknown>): ServiceOffe
     hiredByUserPhotoUrl: String(data.hiredByUserPhotoUrl ?? ''),
     hirerLat: typeof data.hirerLat === 'number' ? data.hirerLat : null,
     hirerLng: typeof data.hirerLng === 'number' ? data.hirerLng : null,
+    hirerLocationName: String(data.hirerLocationName ?? ''),
     providerLat: typeof data.providerLat === 'number' ? data.providerLat : null,
     providerLng: typeof data.providerLng === 'number' ? data.providerLng : null,
     rating: Number(data.rating ?? 0),
+    ratingCount: typeof data.ratingCount === 'number' ? data.ratingCount : 0,
     createdAtMs: extractTimestampMs(data.createdAt),
   };
 }
@@ -967,7 +1189,12 @@ function parseServiceDoc(id: string, data: Record<string, unknown>): ServiceOffe
 function parseServiceHireRequestDoc(id: string, data: Record<string, unknown>): ServiceHireRequest {
   const st = String(data.status ?? 'pending');
   const status: ServiceHireRequest['status'] =
-    st === 'accepted' || st === 'declined' || st === 'completed' ? st : 'pending';
+    st === 'accepted' || st === 'declined' || st === 'completed' || st === 'cancelled'
+      ? st
+      : 'pending';
+  const cancelledByRaw = String(data.cancelledBy ?? '');
+  const cancelledBy: ServiceHireRequest['cancelledBy'] =
+    cancelledByRaw === 'hirer' || cancelledByRaw === 'seeker' ? cancelledByRaw : undefined;
   return {
     id,
     serviceId: String(data.serviceId ?? ''),
@@ -978,12 +1205,23 @@ function parseServiceHireRequestDoc(id: string, data: Record<string, unknown>): 
     hirerId: String(data.hirerId ?? ''),
     hirerName: String(data.hirerName ?? 'User'),
     hirerPhotoUrl: String(data.hirerPhotoUrl ?? ''),
+    hirerPhone: typeof data.hirerPhone === 'string' ? data.hirerPhone : '',
     hirerLat: typeof data.hirerLat === 'number' ? data.hirerLat : null,
     hirerLng: typeof data.hirerLng === 'number' ? data.hirerLng : null,
+    hirerLocationName: String(data.hirerLocationName ?? ''),
     hireDate: String(data.hireDate ?? ''),
     hireTime: String(data.hireTime ?? ''),
     note: String(data.note ?? ''),
     status,
+    cancelReason: typeof data.cancelReason === 'string' ? data.cancelReason : '',
+    cancelledBy,
+    cancelledByUserId: typeof data.cancelledByUserId === 'string' ? data.cancelledByUserId : '',
+    cancelledByName: typeof data.cancelledByName === 'string' ? data.cancelledByName : '',
+    cancelledAtMs: extractTimestampMs(data.cancelledAt),
+    providerTyping: Boolean(data.providerTyping),
+    providerTypingAtMs: extractTimestampMs(data.providerTypingAt),
+    hirerTyping: Boolean(data.hirerTyping),
+    hirerTypingAtMs: extractTimestampMs(data.hirerTypingAt),
     createdAtMs: extractTimestampMs(data.createdAt),
   };
 }
@@ -1027,6 +1265,11 @@ export default function App() {
   const navStartCoordsRef = useRef<{ key: string; lat: number; lng: number } | null>(null);
   const lastSyncedCoordsRef = useRef<{ postId: string; lat: number; lng: number; time: number } | null>(null);
   const lastSyncedServiceCoordsRef = useRef<{ serviceId: string; lat: number; lng: number; time: number } | null>(null);
+  const prevSeekerGpsRef = useRef<{ lat: number; lng: number } | null>(null);
+  const lastSyncedAvailableServiceRef = useRef<{ lat: number; lng: number; time: number } | null>(null);
+  const spokenStartNavKeysRef = useRef<Set<string>>(new Set());
+  const spokenArrivedKeysRef = useRef<Set<string>>(new Set());
+  const allServicesByIdRef = useRef<Map<string, ServiceOffer>>(new Map());
   const selfieInputRef = useRef<HTMLInputElement | null>(null);
   const itemImageInputRef = useRef<HTMLInputElement | null>(null);
   const effectiveSelfieRef = useRef<string>('');
@@ -1113,6 +1356,13 @@ export default function App() {
     destName: string;
   } | null>(null);
   const [pickingOwnerDestForService, setPickingOwnerDestForService] = useState<ServiceOffer | null>(null);
+  const [pickingGigDestForActiveService, setPickingGigDestForActiveService] = useState<ServiceOffer | null>(null);
+  const [setDestModalService, setSetDestModalService] = useState<ServiceOffer | null>(null);
+  const [setDestQuery, setSetDestQuery] = useState('');
+  const [setDestResults, setSetDestResults] = useState<SearchResult[]>([]);
+  const [setDestCoords, setSetDestCoords] = useState<{ lat: number; lng: number; name: string } | null>(null);
+  const [setDestError, setSetDestError] = useState<string | null>(null);
+  const [isSavingDest, setIsSavingDest] = useState(false);
   const [seekerPostNavInfo, setSeekerPostNavInfo] = useState<RouteInfo | null>(null);
   const [navRecenterTick, setNavRecenterTick] = useState(0);
 
@@ -1140,6 +1390,12 @@ export default function App() {
   const [hireDate, setHireDate] = useState(getTodayDateString);
   const [hireTime, setHireTime] = useState(getDefaultTimeString);
   const [hireNote, setHireNote] = useState('');
+  const [hirePhone, setHirePhone] = useState('');
+  const [userContactPhone, setUserContactPhone] = useState('');
+  const [hireLocationQuery, setHireLocationQuery] = useState('');
+  const [hireLocationResults, setHireLocationResults] = useState<SearchResult[]>([]);
+  const [hireCoords, setHireCoords] = useState<{ lat: number; lng: number; name: string } | null>(null);
+  const [hireOpenedFromSeekers, setHireOpenedFromSeekers] = useState(false);
   const [hireFormError, setHireFormError] = useState<string | null>(null);
   const [isSubmittingHire, setIsSubmittingHire] = useState(false);
   const [processingHireRequestId, setProcessingHireRequestId] = useState<string | null>(null);
@@ -1175,15 +1431,55 @@ export default function App() {
     stars: number;
     comment: string;
     partnerName: string;
+    serviceId?: string;
+    serviceTitle?: string;
+    serviceRating?: number;
+    serviceRatingCount?: number;
+  } | null>(null);
+  const [recentRatedServiceId, setRecentRatedServiceId] = useState<string | null>(null);
+  const [recentProfileRatingBurst, setRecentProfileRatingBurst] = useState(false);
+  const ratingCelebrateTimeoutRef = useRef<number | null>(null);
+  const [isGigNavBarHidden, setIsGigNavBarHidden] = useState(false);
+  const [isSeekerHiredBarHidden, setIsSeekerHiredBarHidden] = useState(false);
+  const [isActiveHireBarHidden, setIsActiveHireBarHidden] = useState(false);
+  const [emergencyPopup, setEmergencyPopup] = useState<{
+    key: string;
+    destLat: number;
+    destLng: number;
+    locationName: string;
+    role: 'seeker' | 'hirer';
+    partnerName: string;
+    serviceTitle: string;
+  } | null>(null);
+  const [isEmergencyPopupHidden, setIsEmergencyPopupHidden] = useState(false);
+  const [emergencyCountry, setEmergencyCountry] = useState<{
+    countryCode: string;
+    countryName: string;
+  } | null>(null);
+  const [nearbyEmergencyPlaces, setNearbyEmergencyPlaces] = useState<NearbyEmergencyPlace[]>([]);
+  const [isLoadingNearbyEmergency, setIsLoadingNearbyEmergency] = useState(false);
+  const [cancelGigTarget, setCancelGigTarget] = useState<{
+    service?: ServiceOffer | null;
+    hireRequest?: ServiceHireRequest | null;
+    role: 'hirer' | 'seeker';
+  } | null>(null);
+  const [cancelGigReason, setCancelGigReason] = useState('');
+  const [cancelGigError, setCancelGigError] = useState<string | null>(null);
+  const [isSubmittingCancelGig, setIsSubmittingCancelGig] = useState(false);
+  const [gigCancelNoticeInfo, setGigCancelNoticeInfo] = useState<{
+    cancelledByName: string;
+    cancelledByRole: 'hirer' | 'seeker';
+    serviceTitle: string;
+    reason: string;
   } | null>(null);
 
   // Create menu & pick-on-map mode
   const [activeOverlay, setActiveOverlay] = useState<CreateMenuSection>(null);
+  const [mapViewportTick, setMapViewportTick] = useState(0);
   const [showStartupSplash, setShowStartupSplash] = useState(true);
-  const [pickingFor, setPickingFor] = useState<'post' | 'sell' | 'service' | null>(null);
+  const [pickingFor, setPickingFor] = useState<'post' | 'sell' | 'service' | 'hire' | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isApplyingPostId, setIsApplyingPostId] = useState<string | null>(null);
-  const [isQuickHiringServiceId, setIsQuickHiringServiceId] = useState<string | null>(null);
   const [processingAppId, setProcessingAppId] = useState<string | null>(null);
   const [deletingPostId, setDeletingPostId] = useState<string | null>(null);
   const [deletingListingId, setDeletingListingId] = useState<string | null>(null);
@@ -1195,12 +1491,22 @@ export default function App() {
   const [isSubmittingViewing, setIsSubmittingViewing] = useState(false);
   const [processingViewingId, setProcessingViewingId] = useState<string | null>(null);
   const [confirmBuyListingId, setConfirmBuyListingId] = useState<string | null>(null);
+  const [showMarketplaceFullScreen, setShowMarketplaceFullScreen] = useState(false);
+  const [marketplaceTab, setMarketplaceTab] = useState<'browse' | 'nearby' | 'selling' | 'buying'>('browse');
+  const [marketplaceSearchQuery, setMarketplaceSearchQuery] = useState('');
+  const [marketplaceProvinceFilter, setMarketplaceProvinceFilter] = useState<string>('all');
+  const [marketplaceLocationFilter, setMarketplaceLocationFilter] = useState<string>('all');
+  const [marketplaceSort, setMarketplaceSort] = useState<'newest' | 'price_asc' | 'price_desc' | 'nearest'>('newest');
+  const [marketplaceSelectedListingId, setMarketplaceSelectedListingId] = useState<string | null>(null);
+  const [marketplaceDetailImageIndex, setMarketplaceDetailImageIndex] = useState(0);
   const [buyNote, setBuyNote] = useState('');
   const [buyingListingId, setBuyingListingId] = useState<string | null>(null);
   const [processingBuyRequestId, setProcessingBuyRequestId] = useState<string | null>(null);
   const [showBuyApplicantsFullScreen, setShowBuyApplicantsFullScreen] = useState(false);
   const [activeBuyChatRequestId, setActiveBuyChatRequestId] = useState<string | null>(null);
+  const [activeServiceChatRequestId, setActiveServiceChatRequestId] = useState<string | null>(null);
   const [buyChatMessagesByReqId, setBuyChatMessagesByReqId] = useState<Record<string, ListingBuyMessage[]>>({});
+  const [serviceChatMessagesByReqId, setServiceChatMessagesByReqId] = useState<Record<string, ServiceHireMessage[]>>({});
   const [buyChatInput, setBuyChatInput] = useState('');
   const [contactSearchQuery, setContactSearchQuery] = useState('');
   const [selectedContactIds, setSelectedContactIds] = useState<Set<string>>(new Set());
@@ -1208,15 +1514,26 @@ export default function App() {
   const [deletingContactId, setDeletingContactId] = useState<string | null>(null);
   const [isBulkDeleting, setIsBulkDeleting] = useState(false);
   const [showEmojiPicker, setShowEmojiPicker] = useState(false);
+  const [showChatScreenMenu, setShowChatScreenMenu] = useState(false);
+  const [hiddenChatContactIds, setHiddenChatContactIds] = useState<Set<string>>(new Set());
+  const [hiddenBuyRequestIds, setHiddenBuyRequestIds] = useState<Set<string>>(new Set());
+  const [hiddenViewingIds, setHiddenViewingIds] = useState<Set<string>>(new Set());
   const [isSendingBuyChat, setIsSendingBuyChat] = useState(false);
   const [buyChatError, setBuyChatError] = useState<string | null>(null);
   const [typingTick, setTypingTick] = useState(0);
   const dismissedBuyFullscreenIdsRef = useRef<Set<string>>(new Set());
   const buyChatEndRef = useRef<HTMLDivElement | null>(null);
   const typingStopTimeoutRef = useRef<number | null>(null);
+  const serviceTypingStopTimeoutRef = useRef<number | null>(null);
   const lastTypingSentRef = useRef<{ requestId: string; isTyping: boolean; sentAtMs: number } | null>(null);
+  const lastServiceTypingSentRef = useRef<{ requestId: string; isTyping: boolean; sentAtMs: number } | null>(null);
   const ackedMessageIdsRef = useRef<Set<string>>(new Set());
+  const serviceAckedMessageIdsRef = useRef<Set<string>>(new Set());
   const chatMsgUnsubsRef = useRef<Map<string, () => void>>(new Map());
+  const serviceChatMsgUnsubsRef = useRef<Map<string, () => void>>(new Map());
+  const [ringingViewingAlarm, setRingingViewingAlarm] = useState<ListingViewing | null>(null);
+  const dismissedViewingAlarmIdsRef = useRef<Set<string>>(new Set());
+  const snoozedViewingAlarmMsRef = useRef<Map<string, number>>(new Map());
   const [formError, setFormError] = useState<string | null>(null);
   const [appNotice, setAppNotice] = useState<{
     type: 'error' | 'warning' | 'info' | 'success';
@@ -1253,6 +1570,7 @@ export default function App() {
   useEffect(() => {
     const handleUnlock = () => {
       unlockAudioContext();
+      primeSpeechVoices();
     };
     window.addEventListener('pointerdown', handleUnlock, { passive: true });
     window.addEventListener('keydown', handleUnlock, { passive: true });
@@ -1479,6 +1797,29 @@ export default function App() {
     return buyChatMessagesByReqId[activeBuyChatRequest.id] ?? [];
   }, [activeBuyChatRequest, buyChatMessagesByReqId]);
 
+  const allServiceChatRequests = useMemo(() => {
+    const map = new Map<string, ServiceHireRequest>();
+    incomingServiceHireRequests.forEach((r) => map.set(r.id, r));
+    myServiceHireRequests.forEach((r) => map.set(r.id, r));
+    const statusWeight = (status: ServiceHireRequest['status']) =>
+      status === 'accepted' ? 0 : status === 'pending' ? 1 : 2;
+    return Array.from(map.values()).sort((a, b) => {
+      const diff = statusWeight(a.status) - statusWeight(b.status);
+      if (diff !== 0) return diff;
+      return (b.createdAtMs ?? 0) - (a.createdAtMs ?? 0);
+    });
+  }, [incomingServiceHireRequests, myServiceHireRequests]);
+
+  const activeServiceChatRequest = useMemo(() => {
+    if (!activeServiceChatRequestId) return null;
+    return allServiceChatRequests.find((r) => r.id === activeServiceChatRequestId) ?? null;
+  }, [activeServiceChatRequestId, allServiceChatRequests]);
+
+  const serviceChatMessages = useMemo(() => {
+    if (!activeServiceChatRequest) return [];
+    return serviceChatMessagesByReqId[activeServiceChatRequest.id] ?? [];
+  }, [activeServiceChatRequest, serviceChatMessagesByReqId]);
+
   const myConfirmedViewings = useMemo(() => {
     return myListingViewings.filter((v) => v.status === 'confirmed' && liveListingsById.has(v.listingId));
   }, [myListingViewings, liveListingsById]);
@@ -1490,6 +1831,7 @@ export default function App() {
     hirerServices.forEach((s) => map.set(s.id, s));
     return map;
   }, [publicServices, myServices, hirerServices]);
+  allServicesByIdRef.current = allServicesById;
 
   const selectedService = selectedServiceId ? allServicesById.get(selectedServiceId) ?? null : null;
 
@@ -1522,6 +1864,329 @@ export default function App() {
     return hirerInProgressServices[0];
   }, [hirerInProgressServices, hirerTrackingServiceId]);
 
+  const activeNavServiceKey = activeNavigationService?.id ?? null;
+  const activeHirerServiceKey = activeHirerTrackingService?.id ?? null;
+  useEffect(() => {
+    setIsGigNavBarHidden(false);
+  }, [activeNavServiceKey, activeHirerServiceKey]);
+
+  const hirerInProgressIdsKey = useMemo(
+    () =>
+      hirerInProgressServices
+        .map((s) => s.id)
+        .sort()
+        .join(','),
+    [hirerInProgressServices]
+  );
+  useEffect(() => {
+    setIsSeekerHiredBarHidden(false);
+  }, [hirerInProgressIdsKey]);
+
+  useEffect(() => {
+    setIsActiveHireBarHidden(false);
+  }, [activeNavServiceKey]);
+
+  useEffect(() => {
+    if (
+      activeNavigationService ||
+      activeHirerTrackingService ||
+      activeNavigationPost ||
+      activeOwnerTrackingPost ||
+      activeItemRoute
+    ) {
+      setIsGigNavBarHidden(false);
+      setIsSeekerHiredBarHidden(false);
+      setIsActiveHireBarHidden(false);
+    }
+  }, [
+    activeNavigationService,
+    activeHirerTrackingService,
+    activeNavigationPost,
+    activeOwnerTrackingPost,
+    activeItemRoute,
+  ]);
+
+  // Periodic check for item viewing dates: triggers audible alarm reminder and alarm popup
+  useEffect(() => {
+    const checkViewingDates = () => {
+      if (ringingViewingAlarm) return;
+      const todayStr = getTodayDateString();
+      const allConfirmed = [...myConfirmedViewings, ...confirmedIncomingViewings];
+      const now = Date.now();
+
+      for (const viewing of allConfirmed) {
+        if (!viewing.viewDate) continue;
+        if (dismissedViewingAlarmIdsRef.current.has(viewing.id)) continue;
+        const snoozedUntil = snoozedViewingAlarmMsRef.current.get(viewing.id);
+        if (snoozedUntil && snoozedUntil > now) continue;
+
+        // Alarm fires if viewing is scheduled for today or past due and still confirmed
+        if (viewing.viewDate <= todayStr) {
+          setRingingViewingAlarm(viewing);
+          if (soundEnabledRef.current) {
+            startViewingAlarmSound();
+          }
+          break;
+        }
+      }
+    };
+
+    checkViewingDates();
+    const interval = setInterval(checkViewingDates, 8000);
+    return () => clearInterval(interval);
+  }, [myConfirmedViewings, confirmedIncomingViewings, ringingViewingAlarm]);
+
+  const handleStopViewingAlarm = (viewingId?: string) => {
+    stopViewingAlarmSound();
+    if (viewingId) {
+      dismissedViewingAlarmIdsRef.current.add(viewingId);
+    } else if (ringingViewingAlarm) {
+      dismissedViewingAlarmIdsRef.current.add(ringingViewingAlarm.id);
+    }
+    setRingingViewingAlarm(null);
+  };
+
+  const handleSnoozeViewingAlarm = (viewingId: string) => {
+    stopViewingAlarmSound();
+    snoozedViewingAlarmMsRef.current.set(viewingId, Date.now() + 5 * 60 * 1000);
+    setRingingViewingAlarm(null);
+  };
+
+  const handleTriggerManualViewingAlarm = (viewing: ListingViewing) => {
+    triggerClickSound();
+    dismissedViewingAlarmIdsRef.current.delete(viewing.id);
+    snoozedViewingAlarmMsRef.current.delete(viewing.id);
+    setRingingViewingAlarm(viewing);
+    startViewingAlarmSound();
+  };
+
+  // Lady voice: brief navigation cues
+  useEffect(() => {
+    if (activeNavigationService) {
+      const key = `srv:${activeNavigationService.id}`;
+      if (!spokenStartNavKeysRef.current.has(key)) {
+        spokenStartNavKeysRef.current.add(key);
+        speakFemaleVoice('Start navigation', soundEnabledRef.current);
+      }
+    }
+  }, [activeNavigationService]);
+
+  useEffect(() => {
+    if (activeNavigationPost) {
+      const key = `post:${activeNavigationPost.id}`;
+      if (!spokenStartNavKeysRef.current.has(key)) {
+        spokenStartNavKeysRef.current.add(key);
+        speakFemaleVoice('Start navigation', soundEnabledRef.current);
+      }
+    }
+  }, [activeNavigationPost]);
+
+  // Arrival detection for Seeker & User: brief "Arrived" cue and open nearby emergency numbers popup
+  useEffect(() => {
+    // 1. Seeker side on Service Hire
+    if (
+      activeNavigationService &&
+      activeNavigationService.hirerLat !== null &&
+      activeNavigationService.hirerLng !== null
+    ) {
+      const originLat =
+        userCoords?.lat ?? activeNavigationService.providerLat ?? activeNavigationService.lat;
+      const originLng =
+        userCoords?.lng ?? activeNavigationService.providerLng ?? activeNavigationService.lng;
+      const destLat = activeNavigationService.hirerLat;
+      const destLng = activeNavigationService.hirerLng;
+      const straightDist = haversineDistanceMeters(originLat, originLng, destLat, destLng);
+      const routeDist = serviceNavRouteInfo?.distanceMeters;
+
+      if (straightDist <= 65 || (typeof routeDist === 'number' && routeDist <= 65)) {
+        const key = `arrived:seeker:srv:${activeNavigationService.id}:${destLat.toFixed(4)},${destLng.toFixed(4)}`;
+        if (!spokenArrivedKeysRef.current.has(key)) {
+          spokenArrivedKeysRef.current.add(key);
+          speakFemaleVoice('Arrived', soundEnabledRef.current);
+          setEmergencyPopup({
+            key,
+            destLat,
+            destLng,
+            locationName:
+              activeNavigationService.hirerLocationName || activeNavigationService.locationName,
+            role: 'seeker',
+            partnerName: activeNavigationService.hiredByUserName || 'Client',
+            serviceTitle: activeNavigationService.title,
+          });
+          setIsEmergencyPopupHidden(false);
+        }
+      }
+    }
+
+    // 2. User / Hirer side on Service Hire
+    if (
+      activeHirerTrackingService &&
+      activeHirerTrackingService.hirerLat !== null &&
+      activeHirerTrackingService.hirerLng !== null
+    ) {
+      const provLat =
+        activeHirerTrackingService.providerLat ?? activeHirerTrackingService.lat;
+      const provLng =
+        activeHirerTrackingService.providerLng ?? activeHirerTrackingService.lng;
+      const destLat = activeHirerTrackingService.hirerLat;
+      const destLng = activeHirerTrackingService.hirerLng;
+      const straightDist = haversineDistanceMeters(provLat, provLng, destLat, destLng);
+      const routeDist = hirerRouteInfo?.distanceMeters;
+
+      if (straightDist <= 65 || (typeof routeDist === 'number' && routeDist <= 65)) {
+        const key = `arrived:hirer:srv:${activeHirerTrackingService.id}:${destLat.toFixed(4)},${destLng.toFixed(4)}`;
+        if (!spokenArrivedKeysRef.current.has(key)) {
+          spokenArrivedKeysRef.current.add(key);
+          const seekerName = activeHirerTrackingService.providerName || 'Seeker';
+          speakFemaleVoice('Arrived', soundEnabledRef.current);
+          setEmergencyPopup({
+            key,
+            destLat,
+            destLng,
+            locationName:
+              activeHirerTrackingService.hirerLocationName || activeHirerTrackingService.locationName,
+            role: 'hirer',
+            partnerName: seekerName,
+            serviceTitle: activeHirerTrackingService.title,
+          });
+          setIsEmergencyPopupHidden(false);
+        }
+      }
+    }
+
+    // 3. Seeker / Worker side on Post Navigation
+    if (activeNavigationPost && userCoords) {
+      const straightDist = haversineDistanceMeters(
+        userCoords.lat,
+        userCoords.lng,
+        activeNavigationPost.lat,
+        activeNavigationPost.lng
+      );
+      const routeDist = routeInfo?.distanceMeters;
+      if (straightDist <= 65 || (typeof routeDist === 'number' && routeDist <= 65)) {
+        const key = `arrived:seeker:post:${activeNavigationPost.id}:${activeNavigationPost.lat.toFixed(4)},${activeNavigationPost.lng.toFixed(4)}`;
+        if (!spokenArrivedKeysRef.current.has(key)) {
+          spokenArrivedKeysRef.current.add(key);
+          speakFemaleVoice('Arrived', soundEnabledRef.current);
+          setEmergencyPopup({
+            key,
+            destLat: activeNavigationPost.lat,
+            destLng: activeNavigationPost.lng,
+            locationName: activeNavigationPost.locationName,
+            role: 'seeker',
+            partnerName: activeNavigationPost.authorName,
+            serviceTitle: activeNavigationPost.description,
+          });
+          setIsEmergencyPopupHidden(false);
+        }
+      }
+    }
+
+    // 4. Owner side on Post Tracking
+    if (
+      activeOwnerTrackingPost &&
+      activeOwnerTrackingPost.assignedUserLat !== null &&
+      activeOwnerTrackingPost.assignedUserLng !== null
+    ) {
+      const straightDist = haversineDistanceMeters(
+        activeOwnerTrackingPost.assignedUserLat,
+        activeOwnerTrackingPost.assignedUserLng,
+        activeOwnerTrackingPost.lat,
+        activeOwnerTrackingPost.lng
+      );
+      const routeDist = ownerRouteInfo?.distanceMeters;
+      if (straightDist <= 65 || (typeof routeDist === 'number' && routeDist <= 65)) {
+        const key = `arrived:hirer:post:${activeOwnerTrackingPost.id}:${activeOwnerTrackingPost.lat.toFixed(4)},${activeOwnerTrackingPost.lng.toFixed(4)}`;
+        if (!spokenArrivedKeysRef.current.has(key)) {
+          spokenArrivedKeysRef.current.add(key);
+          const workerName = activeOwnerTrackingPost.assignedUserName || 'Seeker';
+          speakFemaleVoice('Arrived', soundEnabledRef.current);
+          setEmergencyPopup({
+            key,
+            destLat: activeOwnerTrackingPost.lat,
+            destLng: activeOwnerTrackingPost.lng,
+            locationName: activeOwnerTrackingPost.locationName,
+            role: 'hirer',
+            partnerName: workerName,
+            serviceTitle: activeOwnerTrackingPost.description,
+          });
+          setIsEmergencyPopupHidden(false);
+        }
+      }
+    }
+  }, [
+    activeNavigationService,
+    activeHirerTrackingService,
+    activeNavigationPost,
+    activeOwnerTrackingPost,
+    userCoords,
+    serviceNavRouteInfo,
+    hirerRouteInfo,
+    routeInfo,
+    ownerRouteInfo,
+  ]);
+
+  // Clear emergency popup if active gig/post completes or is cancelled
+  useEffect(() => {
+    if (!emergencyPopup) return;
+    const stillActive =
+      Boolean(activeNavigationService) ||
+      Boolean(activeHirerTrackingService) ||
+      Boolean(activeNavigationPost) ||
+      Boolean(activeOwnerTrackingPost);
+    if (!stillActive) {
+      setEmergencyPopup(null);
+      setIsEmergencyPopupHidden(false);
+    }
+  }, [
+    emergencyPopup,
+    activeNavigationService,
+    activeHirerTrackingService,
+    activeNavigationPost,
+    activeOwnerTrackingPost,
+  ]);
+
+  // Fetch local country emergency hotlines & nearby Police/Hospital/Fire stations when arrived
+  useEffect(() => {
+    if (!emergencyPopup) {
+      setNearbyEmergencyPlaces([]);
+      setIsLoadingNearbyEmergency(false);
+      return;
+    }
+
+    const controller = new AbortController();
+    setIsLoadingNearbyEmergency(true);
+    setEmergencyCountry(null);
+
+    void (async () => {
+      try {
+        const [countryInfo, nearby] = await Promise.all([
+          reverseGeocodeCountryCode(emergencyPopup.destLat, emergencyPopup.destLng),
+          fetchNearbyEmergencyServices(
+            emergencyPopup.destLat,
+            emergencyPopup.destLng,
+            controller.signal
+          ),
+        ]);
+        if (controller.signal.aborted) return;
+        if (countryInfo) {
+          setEmergencyCountry(countryInfo);
+        }
+        setNearbyEmergencyPlaces(nearby);
+      } catch (err) {
+        if (!(err instanceof DOMException && err.name === 'AbortError')) {
+          console.warn('Emergency lookup error:', err);
+        }
+      } finally {
+        if (!controller.signal.aborted) {
+          setIsLoadingNearbyEmergency(false);
+        }
+      }
+    })();
+
+    return () => controller.abort();
+  }, [emergencyPopup?.key]);
+
   const pendingIncomingHireRequests = useMemo(() => {
     return incomingServiceHireRequests.filter((r) => {
       if (r.status !== 'pending') return false;
@@ -1534,6 +2199,10 @@ export default function App() {
     return incomingServiceHireRequests.filter(
       (r) => r.status === 'pending' || r.status === 'accepted'
     );
+  }, [incomingServiceHireRequests]);
+
+  const cancelledIncomingHireRequests = useMemo(() => {
+    return incomingServiceHireRequests.filter((r) => r.status === 'cancelled');
   }, [incomingServiceHireRequests]);
 
   const myHireRequestsByServiceId = useMemo(() => {
@@ -1595,6 +2264,21 @@ export default function App() {
       if (user) {
         setShowAuthModal(false);
         setAuthError(null);
+        try {
+          const savedPhone = localStorage.getItem(`user_contact_phone_${user.uid}`) || '';
+          setUserContactPhone(sanitizePhoneInput(savedPhone));
+        } catch {
+          setUserContactPhone('');
+        }
+        try {
+          const rawHidden = localStorage.getItem(`hidden_chat_contacts_${user.uid}`);
+          const parsedHidden = rawHidden ? (JSON.parse(rawHidden) as string[]) : [];
+          setHiddenChatContactIds(
+            new Set(Array.isArray(parsedHidden) ? parsedHidden.filter((x) => typeof x === 'string') : [])
+          );
+        } catch {
+          setHiddenChatContactIds(new Set());
+        }
       } else {
         setOwnerPosts([]);
         setAssignedPosts([]);
@@ -1612,6 +2296,19 @@ export default function App() {
         setActiveItemRoute(null);
         setActiveSeekerPostNav(null);
         setPickingOwnerDestForService(null);
+        setPickingGigDestForActiveService(null);
+        setSetDestModalService(null);
+        setUserContactPhone('');
+        setHirePhone('');
+        setHiddenChatContactIds(new Set());
+        setIsSeekerHiredBarHidden(false);
+        setIsActiveHireBarHidden(false);
+        setEmergencyPopup(null);
+        setIsEmergencyPopupHidden(false);
+        spokenStartNavKeysRef.current.clear();
+        spokenArrivedKeysRef.current.clear();
+        setRecentRatedServiceId(null);
+        setRecentProfileRatingBurst(false);
         setShowViewingFormForListingId(null);
         setConfirmBuyListingId(null);
         setBuyNote('');
@@ -1631,17 +2328,25 @@ export default function App() {
         setHireTargetService(null);
         setShowBuyApplicantsFullScreen(false);
         setActiveBuyChatRequestId(null);
+        setActiveServiceChatRequestId(null);
         setBuyChatMessagesByReqId({});
+        setServiceChatMessagesByReqId({});
         setBuyChatInput('');
         setContactSearchQuery('');
         setBuyChatError(null);
         setItemImages([]);
         setSelectedListingImageIndex(0);
         ackedMessageIdsRef.current.clear();
+        serviceAckedMessageIdsRef.current.clear();
         lastTypingSentRef.current = null;
+        lastServiceTypingSentRef.current = null;
         if (typingStopTimeoutRef.current !== null) {
           window.clearTimeout(typingStopTimeoutRef.current);
           typingStopTimeoutRef.current = null;
+        }
+        if (serviceTypingStopTimeoutRef.current !== null) {
+          window.clearTimeout(serviceTypingStopTimeoutRef.current);
+          serviceTypingStopTimeoutRef.current = null;
         }
         dismissedBuyFullscreenIdsRef.current.clear();
       }
@@ -2310,15 +3015,95 @@ export default function App() {
       }
     );
 
+    const seenCancelStorageKey = `seen_gig_cancellations_${uid}`;
+    const seenCancelSignatures = new Set<string>();
+    try {
+      const rawSeenCancels = localStorage.getItem(seenCancelStorageKey);
+      if (rawSeenCancels) {
+        const parsed = JSON.parse(rawSeenCancels);
+        if (Array.isArray(parsed)) {
+          parsed.forEach((item) => {
+            if (typeof item === 'string') seenCancelSignatures.add(item);
+          });
+        }
+      }
+    } catch {
+      // Ignore storage errors
+    }
+    const persistSeenCancelSignatures = () => {
+      try {
+        localStorage.setItem(
+          seenCancelStorageKey,
+          JSON.stringify(Array.from(seenCancelSignatures).slice(-200))
+        );
+      } catch {
+        // Ignore storage errors
+      }
+    };
+    const recordAndNotifyCancellation = (
+      reqs: ServiceHireRequest[],
+      isInitial: boolean,
+      changedIds?: Set<string>
+    ) => {
+      const nowMs = Date.now();
+      let newestCancel: ServiceHireRequest | null = null;
+      reqs.forEach((item) => {
+        if (
+          item.status !== 'cancelled' ||
+          !item.cancelReason ||
+          !item.cancelledByUserId ||
+          item.cancelledByUserId === uid
+        ) {
+          return;
+        }
+        if (changedIds && !changedIds.has(item.id)) return;
+        const sig = `${item.id}:${item.cancelledAtMs ?? 0}:${item.cancelledByUserId}`;
+        if (seenCancelSignatures.has(sig)) return;
+        seenCancelSignatures.add(sig);
+        if (isInitial) {
+          const isRecent = Boolean(item.cancelledAtMs && nowMs - item.cancelledAtMs < 5 * 60 * 1000);
+          if (
+            isRecent &&
+            (!newestCancel || (item.cancelledAtMs ?? 0) > (newestCancel.cancelledAtMs ?? 0))
+          ) {
+            newestCancel = item;
+          }
+        } else if (!newestCancel || (item.cancelledAtMs ?? 0) > (newestCancel.cancelledAtMs ?? 0)) {
+          newestCancel = item;
+        }
+      });
+      if (newestCancel) {
+        persistSeenCancelSignatures();
+        const c: ServiceHireRequest = newestCancel;
+        setGigCancelNoticeInfo({
+          cancelledByName: c.cancelledByName || (c.cancelledBy === 'seeker' ? c.providerName : c.hirerName),
+          cancelledByRole: c.cancelledBy === 'seeker' ? 'seeker' : 'hirer',
+          serviceTitle: c.serviceTitle,
+          reason: c.cancelReason || 'No reason provided.',
+        });
+      } else if (isInitial) {
+        persistSeenCancelSignatures();
+      }
+    };
+
+    let isInitialMyHireReqs = true;
     const unsubMyHireRequests = onSnapshot(
       query(collection(db, 'serviceHireRequests'), where('hirerId', '==', uid)),
       (snapshot) => {
         const loaded: ServiceHireRequest[] = [];
+        const changedIds = new Set<string>();
         snapshot.forEach((docSnap) => {
           loaded.push(
             parseServiceHireRequestDoc(docSnap.id, docSnap.data() as Record<string, unknown>)
           );
         });
+        if (!isInitialMyHireReqs) {
+          snapshot.docChanges().forEach((ch) => {
+            if (ch.type === 'added' || ch.type === 'modified') changedIds.add(ch.doc.id);
+          });
+        }
+        recordAndNotifyCancellation(loaded, isInitialMyHireReqs, isInitialMyHireReqs ? undefined : changedIds);
+        isInitialMyHireReqs = false;
         loaded.sort((a, b) => (b.createdAtMs ?? 0) - (a.createdAtMs ?? 0));
         setMyServiceHireRequests(loaded);
       },
@@ -2341,6 +3126,7 @@ export default function App() {
         const loaded: ServiceHireRequest[] = [];
         let hasNewPendingHire = false;
         const nextPendingIds = new Set<string>();
+        const changedIds = new Set<string>();
 
         snapshot.forEach((docSnap) => {
           const item = parseServiceHireRequestDoc(
@@ -2355,6 +3141,17 @@ export default function App() {
             }
           }
         });
+
+        if (!isInitialIncomingHireReqs) {
+          snapshot.docChanges().forEach((ch) => {
+            if (ch.type === 'added' || ch.type === 'modified') changedIds.add(ch.doc.id);
+          });
+        }
+        recordAndNotifyCancellation(
+          loaded,
+          isInitialIncomingHireReqs,
+          isInitialIncomingHireReqs ? undefined : changedIds
+        );
 
         knownPendingHireIds.clear();
         nextPendingIds.forEach((id) => knownPendingHireIds.add(id));
@@ -2399,12 +3196,35 @@ export default function App() {
     );
 
     let isInitialServiceRatings = true;
-    const knownServiceRatingIds = new Set<string>();
+    const seenStorageKey = `seen_service_ratings_${uid}`;
+    const seenSignatures = new Set<string>();
+    try {
+      const rawSeen = localStorage.getItem(seenStorageKey);
+      if (rawSeen) {
+        const parsed = JSON.parse(rawSeen);
+        if (Array.isArray(parsed)) {
+          parsed.forEach((item) => {
+            if (typeof item === 'string') seenSignatures.add(item);
+          });
+        }
+      }
+    } catch {
+      // Ignore storage errors
+    }
+    const persistSeenSignatures = () => {
+      try {
+        const list = Array.from(seenSignatures).slice(-200);
+        localStorage.setItem(seenStorageKey, JSON.stringify(list));
+      } catch {
+        // Ignore storage errors
+      }
+    };
+
     const unsubServiceRatings = onSnapshot(
       query(collection(db, 'serviceRatings'), where('toUserId', '==', uid)),
       (snapshot) => {
         const loaded: ServiceRating[] = [];
-        let newestRating: ServiceRating | null = null;
+        const loadedById = new Map<string, ServiceRating>();
         snapshot.forEach((docSnap) => {
           const d = docSnap.data();
           const ratingObj: ServiceRating = {
@@ -2418,24 +3238,67 @@ export default function App() {
             createdAtMs: extractTimestampMs(d.createdAt),
           };
           loaded.push(ratingObj);
-          if (!isInitialServiceRatings && !knownServiceRatingIds.has(docSnap.id)) {
-            newestRating = ratingObj;
-          }
-          knownServiceRatingIds.add(docSnap.id);
+          loadedById.set(docSnap.id, ratingObj);
         });
+
+        let newestRating: ServiceRating | null = null;
+        const nowMs = Date.now();
         if (isInitialServiceRatings) {
           isInitialServiceRatings = false;
-        } else if (newestRating) {
+          loaded.forEach((r) => {
+            const sig = `${r.id}:${r.createdAtMs ?? 0}:${r.stars}`;
+            if (!seenSignatures.has(sig)) {
+              const isRecent = Boolean(r.createdAtMs && nowMs - r.createdAtMs < 5 * 60 * 1000);
+              if (isRecent && (!newestRating || (r.createdAtMs ?? 0) > (newestRating.createdAtMs ?? 0))) {
+                newestRating = r;
+              }
+              seenSignatures.add(sig);
+            }
+          });
+          persistSeenSignatures();
+        } else {
+          snapshot.docChanges().forEach((change) => {
+            if (change.type === 'added' || change.type === 'modified') {
+              const r = loadedById.get(change.doc.id);
+              if (!r) return;
+              const sig = `${r.id}:${r.createdAtMs ?? 0}:${r.stars}`;
+              if (!seenSignatures.has(sig)) {
+                seenSignatures.add(sig);
+                newestRating = r;
+              }
+            }
+          });
+          if (newestRating) {
+            persistSeenSignatures();
+          }
+        }
+
+        if (newestRating) {
           const r: ServiceRating = newestRating;
+          const ratedSrv = allServicesByIdRef.current.get(r.serviceId);
           setCongratulationInfo({
             role: 'worker',
-            contextLabel: 'Service Completed',
-            title: 'Congratulations!',
-            subtitle: `${r.fromUserName} marked your service completed and gave you a ${r.stars}-star rating!`,
+            contextLabel: 'Gig Completed • Rating Received',
+            title: `You Received ${r.stars} Star${r.stars === 1 ? '' : 's'}!`,
+            subtitle: `${r.fromUserName} marked ${ratedSrv?.title ? `"${ratedSrv.title}"` : 'your service'} as Gig Completed and gave you a ${r.stars}-star rating!`,
             stars: r.stars,
             comment: r.comment,
             partnerName: r.fromUserName,
+            serviceId: r.serviceId,
+            serviceTitle: ratedSrv?.title || 'Your Seeker Service',
+            serviceRating: ratedSrv?.rating ?? r.stars,
+            serviceRatingCount: ratedSrv?.ratingCount ?? 1,
           });
+          setRecentRatedServiceId(r.serviceId);
+          setRecentProfileRatingBurst(true);
+          if (ratingCelebrateTimeoutRef.current !== null) {
+            window.clearTimeout(ratingCelebrateTimeoutRef.current);
+          }
+          ratingCelebrateTimeoutRef.current = window.setTimeout(() => {
+            setRecentRatedServiceId(null);
+            setRecentProfileRatingBurst(false);
+            ratingCelebrateTimeoutRef.current = null;
+          }, 12000);
           playCelebrationSound(soundEnabledRef.current);
         }
         setMyServiceRatings(loaded);
@@ -2588,12 +3451,27 @@ export default function App() {
 
     mapInstanceRef.current = map;
 
+    let viewportRaf: number | null = null;
+    const handleViewportUpdate = () => {
+      if (viewportRaf !== null) return;
+      viewportRaf = window.requestAnimationFrame(() => {
+        viewportRaf = null;
+        setMapViewportTick((t) => t + 1);
+      });
+    };
+    map.on('move', handleViewportUpdate);
+    map.on('zoom', handleViewportUpdate);
+    map.on('resize', handleViewportUpdate);
+
     if (navigator.geolocation) {
       navigator.geolocation.getCurrentPosition(
         (position) => {
           const lat = position.coords.latitude;
           const lng = position.coords.longitude;
           const accuracy = position.coords.accuracy;
+          if (!prevSeekerGpsRef.current) {
+            prevSeekerGpsRef.current = { lat, lng };
+          }
           setUserCoords({ lat, lng, accuracy });
           updateUserLocation(lat, lng, accuracy, map, true);
         },
@@ -2605,6 +3483,12 @@ export default function App() {
     }
 
     return () => {
+      if (viewportRaf !== null) {
+        window.cancelAnimationFrame(viewportRaf);
+      }
+      map.off('move', handleViewportUpdate);
+      map.off('zoom', handleViewportUpdate);
+      map.off('resize', handleViewportUpdate);
       map.remove();
       mapInstanceRef.current = null;
     };
@@ -2674,10 +3558,19 @@ export default function App() {
   const activeNavServiceId = activeNavigationService?.id ?? null;
   const activeSeekerPostNavId = activeSeekerPostNav?.serviceId ?? null;
   const isLiveNavigating = Boolean(activeNavPostId || activeNavServiceId || activeSeekerPostNavId);
+  const hasActiveOfferedServices = useMemo(() => {
+    if (!currentUser) return false;
+    return myServices.some(
+      (s) =>
+        s.providerId === currentUser.uid &&
+        (s.status === 'available' || s.status === 'in_progress')
+    );
+  }, [currentUser, myServices]);
+  const shouldWatchLiveGps = Boolean(isLiveNavigating || hasActiveOfferedServices || currentUser);
 
-  // Watch live GPS while accepted user or service provider is navigating to destination
+  // Watch live GPS while signed in, navigating, or offering seeker services on the map
   useEffect(() => {
-    if (!isLiveNavigating || !navigator.geolocation) return;
+    if (!shouldWatchLiveGps || !navigator.geolocation) return;
 
     const watchId = navigator.geolocation.watchPosition(
       (position) => {
@@ -2692,11 +3585,59 @@ export default function App() {
       (err) => {
         console.warn('Navigation GPS watch error:', err.message);
       },
-      { enableHighAccuracy: true, timeout: 15000, maximumAge: 3000 }
+      { enableHighAccuracy: true, timeout: 15000, maximumAge: 1000 }
     );
 
     return () => navigator.geolocation.clearWatch(watchId);
-  }, [isLiveNavigating]);
+  }, [shouldWatchLiveGps]);
+
+  // Move seeker's available offered services on the map to their exact location as they move around
+  useEffect(() => {
+    if (!currentUser || !currentUser.emailVerified || !userCoords) return;
+    const availableOfferedServices = myServices.filter(
+      (s) => s.providerId === currentUser.uid && s.status === 'available'
+    );
+    if (availableOfferedServices.length === 0) {
+      return;
+    }
+
+    const { lat, lng } = userCoords;
+    if (!prevSeekerGpsRef.current) {
+      prevSeekerGpsRef.current = { lat, lng };
+      return;
+    }
+
+    const movedMeters = haversineDistanceMeters(
+      prevSeekerGpsRef.current.lat,
+      prevSeekerGpsRef.current.lng,
+      lat,
+      lng
+    );
+    if (movedMeters < 2) return;
+
+    const now = Date.now();
+    const prevSync = lastSyncedAvailableServiceRef.current;
+    if (prevSync && now - prevSync.time < 1500) return;
+
+    prevSeekerGpsRef.current = { lat, lng };
+    lastSyncedAvailableServiceRef.current = { lat, lng, time: now };
+
+    const toUpdate = availableOfferedServices.filter(
+      (srv) => haversineDistanceMeters(srv.lat, srv.lng, lat, lng) >= 2
+    );
+    if (toUpdate.length === 0) return;
+
+    void Promise.all(
+      toUpdate.map((srv) =>
+        updateDoc(doc(db, 'services', srv.id), {
+          lat,
+          lng,
+        }).catch((err) => {
+          console.warn(`Failed to update moving seeker service ${srv.id}:`, err);
+        })
+      )
+    );
+  }, [myServices, currentUser, userCoords]);
 
   // Publish accepted user's live GPS coordinates to Firestore so the post owner sees them en route
   useEffect(() => {
@@ -3099,6 +4040,29 @@ export default function App() {
       }).addTo(map);
     }
 
+    const gigPostDestIcon = buildGigPostDestinationIcon(
+      '#10b981',
+      activeNavigationService.title,
+      activeNavigationService.hirerLocationName || 'Gig Destination',
+      activeNavigationService.rate
+    );
+    if (serviceNavDestMarkerRef.current) {
+      serviceNavDestMarkerRef.current.setLatLng([destLat, destLng]);
+      serviceNavDestMarkerRef.current.setIcon(gigPostDestIcon);
+    } else {
+      const destMarker = L.marker([destLat, destLng], {
+        icon: gigPostDestIcon,
+        zIndexOffset: 950,
+      }).addTo(map);
+      destMarker.on('click', () => {
+        triggerClickSound();
+        setSelectedPostId(null);
+        setSelectedListing(null);
+        setSelectedServiceId(activeNavigationService.id);
+      });
+      serviceNavDestMarkerRef.current = destMarker;
+    }
+
     const controller = new AbortController();
 
     void (async () => {
@@ -3115,17 +4079,9 @@ export default function App() {
         setServiceNavRouteInfo(info);
         renderRouteWithRoadArrows(map, serviceNavLayerGroupRef, info.coordinates, '#0891b2');
 
-        const destIcon = buildOwnerDestinationIcon('#10b981', 'Owner Destination');
-
-        if (serviceNavDestMarkerRef.current) {
-          serviceNavDestMarkerRef.current.setLatLng([destLat, destLng]);
-          serviceNavDestMarkerRef.current.setIcon(destIcon);
-        } else {
-          serviceNavDestMarkerRef.current = L.marker([destLat, destLng], { icon: destIcon }).addTo(map);
-        }
-
-        if (lastFittedNavServiceIdRef.current !== activeNavigationService.id) {
-          lastFittedNavServiceIdRef.current = activeNavigationService.id;
+        const fitKey = `${activeNavigationService.id}:${destLat.toFixed(5)},${destLng.toFixed(5)}`;
+        if (lastFittedNavServiceIdRef.current !== fitKey) {
+          lastFittedNavServiceIdRef.current = fitKey;
           const bounds = L.latLngBounds(info.coordinates);
           map.fitBounds(bounds, { padding: [95, 70], maxZoom: 16 });
         }
@@ -3165,13 +4121,28 @@ export default function App() {
     const destLat = activeHirerTrackingService.hirerLat ?? activeHirerTrackingService.lat;
     const destLng = activeHirerTrackingService.hirerLng ?? activeHirerTrackingService.lng;
 
-    const hirerDestIcon = buildOwnerDestinationIcon('#0891b2', 'Owner Destination');
+    const hirerDestIcon = buildGigPostDestinationIcon(
+      '#0891b2',
+      activeHirerTrackingService.title,
+      activeHirerTrackingService.hirerLocationName || 'Gig Destination',
+      activeHirerTrackingService.rate
+    );
 
     if (hirerDestMarkerRef.current) {
       hirerDestMarkerRef.current.setLatLng([destLat, destLng]);
       hirerDestMarkerRef.current.setIcon(hirerDestIcon);
     } else {
-      hirerDestMarkerRef.current = L.marker([destLat, destLng], { icon: hirerDestIcon }).addTo(map);
+      const destMarker = L.marker([destLat, destLng], {
+        icon: hirerDestIcon,
+        zIndexOffset: 950,
+      }).addTo(map);
+      destMarker.on('click', () => {
+        triggerClickSound();
+        setSelectedPostId(null);
+        setSelectedListing(null);
+        setSelectedServiceId(activeHirerTrackingService.id);
+      });
+      hirerDestMarkerRef.current = destMarker;
     }
 
     const provLat =
@@ -3216,7 +4187,7 @@ export default function App() {
         setHirerRouteInfo(info);
         renderRouteWithRoadArrows(map, hirerRouteLayerGroupRef, info.coordinates, '#10b981');
 
-        const routeKey = `${activeHirerTrackingService.id}:route`;
+        const routeKey = `${activeHirerTrackingService.id}:${destLat.toFixed(5)},${destLng.toFixed(5)}`;
         if (lastFittedHirerServiceKeyRef.current !== routeKey) {
           lastFittedHirerServiceKeyRef.current = routeKey;
           const bounds = L.latLngBounds(info.coordinates);
@@ -3637,7 +4608,28 @@ export default function App() {
           ? effectiveSelfie
           : srv.providerPhotoUrl;
       const safePhoto = displayPhoto && isSafeImageSrc(displayPhoto) ? displayPhoto : '';
-      const shortTitle = srv.title.length > 14 ? `${srv.title.slice(0, 14)}…` : srv.title;
+      const shortTitle = srv.title.length > 10 ? `${srv.title.slice(0, 10)}…` : srv.title;
+      const isOwnActiveService = Boolean(
+        currentUser &&
+          srv.providerId === currentUser.uid &&
+          (srv.status === 'available' || srv.status === 'in_progress') &&
+          userCoords &&
+          (srv.status === 'in_progress' ||
+            lastSyncedAvailableServiceRef.current !== null ||
+            haversineDistanceMeters(srv.lat, srv.lng, userCoords.lat, userCoords.lng) < 50)
+      );
+      const markerLat =
+        isOwnActiveService && userCoords
+          ? userCoords.lat
+          : srv.status === 'in_progress' && typeof srv.providerLat === 'number'
+          ? srv.providerLat
+          : srv.lat;
+      const markerLng =
+        isOwnActiveService && userCoords
+          ? userCoords.lng
+          : srv.status === 'in_progress' && typeof srv.providerLng === 'number'
+          ? srv.providerLng
+          : srv.lng;
 
        const statusBadge = srv.customStatus
          ? srv.customStatus
@@ -3648,6 +4640,10 @@ export default function App() {
          : srv.status === 'completed'
          ? 'Completed'
          : '';
+       const ratingBadge =
+         srv.rating > 0
+           ? ` • <span style="color:#d97706;">★ ${Number(srv.rating).toFixed(1)}${srv.ratingCount && srv.ratingCount > 1 ? `(${srv.ratingCount})` : ''}</span>`
+           : '';
        const tradeMeta = getSeekerTradeMeta(srv.title, srv.skills);
        const badgeAccent =
          srv.status === 'in_progress'
@@ -3658,6 +4654,11 @@ export default function App() {
            ? '#059669'
            : '#0891b2';
 
+       const isCelebratingRating = recentRatedServiceId === srv.id;
+       const pillStyle = isCelebratingRating
+         ? `border:2px solid #f59e0b;animation:seekerBoardCelebrate 1.4s ease-in-out infinite;`
+         : `border:1.5px solid ${badgeAccent};box-shadow:0 3px 8px rgba(0,0,0,0.24);`;
+
       const serviceIcon = L.divIcon({
         className: 'custom-live-service-marker',
         html: `
@@ -3665,32 +4666,31 @@ export default function App() {
             <div style="
               display: flex;
               align-items: center;
-              gap: 5px;
-              background: #ffffff;
+              gap: 3px;
+              background: ${isCelebratingRating ? '#fffbeb' : '#ffffff'};
               color: #0f172a;
-              border: 2px solid ${badgeAccent};
+              ${pillStyle}
               border-radius: 9999px;
-              padding: 3px 8px 3px 4px;
+              padding: 2px 6px 2px 3px;
               font-family: sans-serif;
-              font-size: 10px;
+              font-size: 9px;
               font-weight: 700;
-              box-shadow: 0 4px 12px rgba(0,0,0,0.28);
               white-space: nowrap;
             ">
               ${
                 safePhoto
-                  ? `<div style="position:relative;width:18px;height:18px;flex-shrink:0;">
-                      <img src="${escapeHtml(safePhoto)}" alt="" referrerpolicy="no-referrer" style="width:18px;height:18px;border-radius:50%;object-fit:cover;border:1px solid ${badgeAccent};display:block;" />
-                      <span style="position:absolute;bottom:-2px;right:-2px;width:10px;height:10px;border-radius:50%;background:${badgeAccent};color:#ffffff;display:flex;align-items:center;justify-content:center;border:1px solid #ffffff;">
-                        <svg width="6" height="6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
+                  ? `<div style="position:relative;width:15px;height:15px;flex-shrink:0;">
+                      <img src="${escapeHtml(safePhoto)}" alt="" referrerpolicy="no-referrer" style="width:15px;height:15px;border-radius:50%;object-fit:cover;border:1px solid ${badgeAccent};display:block;" />
+                      <span style="position:absolute;bottom:-2px;right:-2px;width:8px;height:8px;border-radius:50%;background:${badgeAccent};color:#ffffff;display:flex;align-items:center;justify-content:center;border:1px solid #ffffff;">
+                        <svg width="5" height="5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
                       </span>
                     </div>`
-                  : `<span style="width:18px;height:18px;border-radius:50%;background:${badgeAccent};color:#ffffff;display:flex;align-items:center;justify-content:center;flex-shrink:0;">${SEEKER_LOGO_SVG.replace('width="16" height="16"', 'width="11" height="11"')}</span>`
+                  : `<span style="width:15px;height:15px;border-radius:50%;background:${badgeAccent};color:#ffffff;display:flex;align-items:center;justify-content:center;flex-shrink:0;">${SEEKER_LOGO_SVG.replace('width="16" height="16"', 'width="9" height="9"')}</span>`
               }
-              <span style="color:${badgeAccent};display:flex;align-items:center;">${tradeMeta.svgIcon}</span>
-              <span>${escapeHtml(shortTitle)} • <span style="color:#047857;">${escapeHtml(srv.rate)}</span>${statusBadge ? ` • <span style="color:${badgeAccent};">${escapeHtml(statusBadge)}</span>` : ''}</span>
+              <span style="color:${badgeAccent};display:flex;align-items:center;transform:scale(0.85);">${tradeMeta.svgIcon}</span>
+              <span>${escapeHtml(shortTitle)} • <span style="color:#047857;">${escapeHtml(srv.rate)}</span>${ratingBadge}${statusBadge ? ` • <span style="color:${badgeAccent};">${escapeHtml(statusBadge)}</span>` : ''}</span>
             </div>
-            <div style="width:0;height:0;border-left:5px solid transparent;border-right:5px solid transparent;border-top:5px solid ${badgeAccent};margin-top:-1px;"></div>
+            <div style="width:0;height:0;border-left:4px solid transparent;border-right:4px solid transparent;border-top:4px solid ${isCelebratingRating ? '#f59e0b' : badgeAccent};margin-top:-1px;"></div>
           </div>
         `,
         iconSize: [0, 0],
@@ -3699,12 +4699,16 @@ export default function App() {
 
       const existingMarker = serviceMarkersRef.current.get(srv.id);
       if (existingMarker) {
-        existingMarker.setLatLng([srv.lat, srv.lng]);
+        existingMarker.setLatLng([markerLat, markerLng]);
         existingMarker.setIcon(serviceIcon);
+        existingMarker.setZIndexOffset(isCelebratingRating ? 920 : 700);
         return;
       }
 
-      const marker = L.marker([srv.lat, srv.lng], { icon: serviceIcon }).addTo(map);
+      const marker = L.marker([markerLat, markerLng], {
+        icon: serviceIcon,
+        zIndexOffset: isCelebratingRating ? 920 : 700,
+      }).addTo(map);
       marker.on('click', () => {
         triggerClickSound();
         setSelectedPostId(null);
@@ -3713,7 +4717,7 @@ export default function App() {
       });
       serviceMarkersRef.current.set(srv.id, marker);
     });
-  }, [publicServices, currentUser, effectiveSelfie]);
+  }, [publicServices, currentUser, effectiveSelfie, userCoords, recentRatedServiceId]);
 
   // Handle "Pick on Map" clicks for post/sell location
   useEffect(() => {
@@ -3734,6 +4738,10 @@ export default function App() {
         setItemLocationQuery(locationName);
         setItemLocationResults([]);
         setActiveOverlay('sell');
+      } else if (pickingFor === 'hire') {
+        setHireCoords({ lat, lng, name: locationName });
+        setHireLocationQuery(locationName);
+        setHireLocationResults([]);
       } else {
         setServiceCoords({ lat, lng, name: locationName });
         setServiceLocationQuery(locationName);
@@ -3749,6 +4757,25 @@ export default function App() {
       map.off('click', handleMapPick);
     };
   }, [pickingFor]);
+
+  // Handle "Pick Gig Destination on Map" clicks for an active in_progress hired service (Hirer updates destination in Firestore)
+  useEffect(() => {
+    const map = mapInstanceRef.current;
+    if (!map || !pickingGigDestForActiveService || !currentUser) return;
+
+    const handlePickActiveGigDest = async (e: L.LeafletMouseEvent) => {
+      const { lat, lng } = e.latlng;
+      const srv = pickingGigDestForActiveService;
+      setPickingGigDestForActiveService(null);
+      const locationName = (await reverseGeocode(lat, lng)).slice(0, 200);
+      await handleSaveGigDestination(lat, lng, locationName, srv);
+    };
+
+    map.on('click', handlePickActiveGigDest);
+    return () => {
+      map.off('click', handlePickActiveGigDest);
+    };
+  }, [pickingGigDestForActiveService, currentUser]);
 
   // Handle "Pick Owner Destination on Map" clicks when starting navigation from a Seeker Post
   useEffect(() => {
@@ -4077,9 +5104,167 @@ export default function App() {
     };
   }, [serviceLocationQuery, showOfferServiceModal, serviceCoords]);
 
-  const useMyLocationForForm = async (target: 'post' | 'sell' | 'service') => {
+  // Debounced form location search for Hire Service destination
+  useEffect(() => {
+    if (!hireTargetService || hireCoords !== null) return;
+    const trimmed = hireLocationQuery.trim();
+    if (trimmed.length < 2) {
+      setHireLocationResults([]);
+      return;
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(async () => {
+      try {
+        const data = await searchLocations(trimmed, 4, controller.signal);
+        setHireLocationResults(data);
+      } catch (err) {
+        if (!(err instanceof DOMException && err.name === 'AbortError')) {
+          setHireLocationResults([]);
+        }
+      }
+    }, 450);
+
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [hireLocationQuery, hireTargetService, hireCoords]);
+
+  // Debounced form location search for Set Gig Destination modal
+  useEffect(() => {
+    if (!setDestModalService || setDestCoords !== null) return;
+    const trimmed = setDestQuery.trim();
+    if (trimmed.length < 2) {
+      setSetDestResults([]);
+      return;
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(async () => {
+      try {
+        const data = await searchLocations(trimmed, 5, controller.signal);
+        setSetDestResults(data);
+      } catch (err) {
+        if (!(err instanceof DOMException && err.name === 'AbortError')) {
+          setSetDestResults([]);
+        }
+      }
+    }, 450);
+
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [setDestQuery, setDestModalService, setDestCoords]);
+
+  const handleOpenSetDestModal = (srv: ServiceOffer) => {
+    triggerClickSound();
+    setSetDestError(null);
+    setSetDestResults([]);
+    setPickingGigDestForActiveService(null);
+    if (typeof srv.hirerLat === 'number' && typeof srv.hirerLng === 'number') {
+      const existingName =
+        srv.hirerLocationName || `${srv.hirerLat.toFixed(4)}°, ${srv.hirerLng.toFixed(4)}°`;
+      setSetDestCoords({ lat: srv.hirerLat, lng: srv.hirerLng, name: existingName });
+      setSetDestQuery(existingName);
+    } else {
+      setSetDestCoords(null);
+      setSetDestQuery(srv.hirerLocationName || '');
+    }
+    setSetDestModalService(srv);
+  };
+
+  const handleSaveGigDestination = async (
+    lat: number,
+    lng: number,
+    rawLocationName: string,
+    srv: ServiceOffer
+  ) => {
+    const locationName = (rawLocationName.trim() || `${lat.toFixed(4)}°, ${lng.toFixed(4)}°`).slice(
+      0,
+      200
+    );
+    setIsSavingDest(true);
+    setSetDestError(null);
+    try {
+      await updateDoc(doc(db, 'services', srv.id), {
+        hirerLat: lat,
+        hirerLng: lng,
+        hirerLocationName: locationName,
+      });
+      setSetDestModalService(null);
+      setSetDestResults([]);
+      setHirerTrackingServiceId(srv.id);
+      lastFittedHirerServiceKeyRef.current = null;
+      setNavRecenterTick((n) => n + 1);
+      mapInstanceRef.current?.setView([lat, lng], Math.max(mapInstanceRef.current.getZoom(), 15), {
+        animate: true,
+      });
+      setAppNotice({
+        type: 'success',
+        title: 'Gig Post Pinned at Destination',
+        message: `Seeker can now navigate to "${srv.title}" at ${locationName}.`,
+      });
+    } catch (err) {
+      const { userMessage } = reportFirestoreError(
+        err,
+        OperationType.UPDATE,
+        `services/${srv.id}`,
+        'App:updateActiveGigDestination',
+        'Could not update the gig destination.'
+      );
+      setSetDestError(userMessage);
+      setAppNotice({ type: 'error', title: 'Update Location Failed', message: userMessage });
+    } finally {
+      setIsSavingDest(false);
+    }
+  };
+
+  const handleSubmitSetDestModal = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!setDestModalService) return;
+    setSetDestError(null);
+
+    let resolved = setDestCoords;
+    if (!resolved && setDestQuery.trim()) {
+      setIsSavingDest(true);
+      try {
+        const matches = await searchLocations(setDestQuery.trim(), 1);
+        if (matches.length > 0) {
+          resolved = {
+            lat: parseFloat(matches[0].lat),
+            lng: parseFloat(matches[0].lon),
+            name: matches[0].display_name.slice(0, 200),
+          };
+        }
+      } catch {
+        // Handled below
+      } finally {
+        setIsSavingDest(false);
+      }
+    }
+
+    if (!resolved) {
+      setSetDestError('Type an address and pick a result, use My Location, or Pick on Map.');
+      return;
+    }
+
+    await handleSaveGigDestination(
+      resolved.lat,
+      resolved.lng,
+      resolved.name,
+      setDestModalService
+    );
+  };
+
+  const useMyLocationForForm = async (target: 'post' | 'sell' | 'service' | 'hire' | 'setDest') => {
     if (target === 'service') {
       setServiceFormError(null);
+    } else if (target === 'hire') {
+      setHireFormError(null);
+    } else if (target === 'setDest') {
+      setSetDestError(null);
     } else {
       setFormError(null);
     }
@@ -4093,6 +5278,14 @@ export default function App() {
         setItemCoords({ lat, lng, name });
         setItemLocationQuery(name);
         setItemLocationResults([]);
+      } else if (target === 'hire') {
+        setHireCoords({ lat, lng, name });
+        setHireLocationQuery(name);
+        setHireLocationResults([]);
+      } else if (target === 'setDest') {
+        setSetDestCoords({ lat, lng, name });
+        setSetDestQuery(name);
+        setSetDestResults([]);
       } else {
         setServiceCoords({ lat, lng, name });
         setServiceLocationQuery(name);
@@ -4116,6 +5309,10 @@ export default function App() {
           const msg = 'Could not access GPS. Search an address or pick on the map.';
           if (target === 'service') {
             setServiceFormError(msg);
+          } else if (target === 'hire') {
+            setHireFormError(msg);
+          } else if (target === 'setDest') {
+            setSetDestError(msg);
           } else {
             setFormError(msg);
           }
@@ -4635,8 +5832,8 @@ export default function App() {
   };
 
   const renderManualAuthPanel = (promptText: string) => (
-    <div className="p-4 rounded-2xl bg-white/10 border border-white/20">
-      {renderAuthFormContent('overlay', promptText)}
+    <div className="p-4 rounded-2xl bg-white border border-slate-200 shadow-sm">
+      {renderAuthFormContent('light', promptText)}
     </div>
   );
 
@@ -5864,6 +7061,8 @@ export default function App() {
       }
 
       setConfirmBuyListingId(null);
+      setMarketplaceSelectedListingId(null);
+      setShowMarketplaceFullScreen(false);
       setBuyNote('');
       setShowViewingFormForListingId(null);
       setAppNotice(null);
@@ -6250,15 +7449,59 @@ export default function App() {
     return true;
   };
 
+  const isServicePartnerCurrentlyTyping = (
+    req: ServiceHireRequest,
+    uid: string,
+    nowMs: number
+  ) => {
+    if (req.status !== 'pending' && req.status !== 'accepted') return false;
+    const userIsSeeker = uid === req.providerId;
+    const isTyping = userIsSeeker ? Boolean(req.hirerTyping) : Boolean(req.providerTyping);
+    const typingAtMs = userIsSeeker ? req.hirerTypingAtMs : req.providerTypingAtMs;
+    if (!isTyping) return false;
+    if (typingAtMs && nowMs - typingAtMs > 12000) return false;
+    return true;
+  };
+
+  const openServiceChat = (reqId: string) => {
+    triggerClickSound();
+    setActiveOverlay(null);
+    setShowSeekersFullScreen(false);
+    setActiveBuyChatRequestId(null);
+    setActiveServiceChatRequestId(reqId);
+    setBuyChatError(null);
+    setShowEmojiPicker(false);
+    setShowChatScreenMenu(false);
+    setHiddenChatContactIds((prev) => {
+      const key = `service:${reqId}`;
+      if (!prev.has(key)) return prev;
+      const next = new Set(prev);
+      next.delete(key);
+      if (currentUser) {
+        try {
+          localStorage.setItem(
+            `hidden_chat_contacts_${currentUser.uid}`,
+            JSON.stringify(Array.from(next))
+          );
+        } catch {
+          // Ignore storage error
+        }
+      }
+      return next;
+    });
+    setShowBuyApplicantsFullScreen(true);
+  };
+
   // Periodically refresh typing expiration while any chat partner is marked typing
   useEffect(() => {
-    const anyTyping = allBuyChatRequests.some((r) => r.sellerTyping || r.buyerTyping);
-    if (!anyTyping) return;
+    const anyBuyTyping = allBuyChatRequests.some((r) => r.sellerTyping || r.buyerTyping);
+    const anySrvTyping = allServiceChatRequests.some((r) => r.providerTyping || r.hirerTyping);
+    if (!anyBuyTyping && !anySrvTyping) return;
     const timer = window.setInterval(() => {
       setTypingTick((t) => (t + 1) % 100000);
     }, 2000);
     return () => window.clearInterval(timer);
-  }, [allBuyChatRequests]);
+  }, [allBuyChatRequests, allServiceChatRequests]);
 
   const monitoredChatDescriptors = useMemo(() => {
     if (!authReady || !currentUser) return [] as Array<{ id: string; listingId: string; sellerId: string; buyerId: string; roleField: 'sellerId' | 'buyerId' }>;
@@ -6393,6 +7636,162 @@ export default function App() {
     };
   }, []);
 
+  const monitoredServiceChatDescriptors = useMemo(() => {
+    if (!authReady || !currentUser) {
+      return [] as Array<{
+        id: string;
+        serviceId: string;
+        providerId: string;
+        hirerId: string;
+        roleField: 'providerId' | 'hirerId';
+      }>;
+    }
+    const list: ServiceHireRequest[] = allServiceChatRequests
+      .filter((r) => r.status === 'pending' || r.status === 'accepted' || r.status === 'completed')
+      .slice(0, 20);
+    if (
+      showBuyApplicantsFullScreen &&
+      activeServiceChatRequest &&
+      !list.some((r) => r.id === activeServiceChatRequest.id)
+    ) {
+      list.push(activeServiceChatRequest);
+    }
+    return list.map((r) => ({
+      id: r.id,
+      serviceId: r.serviceId,
+      providerId: r.providerId,
+      hirerId: r.hirerId,
+      roleField: (currentUser.uid === r.providerId ? 'providerId' : 'hirerId') as
+        | 'providerId'
+        | 'hirerId',
+    }));
+  }, [
+    authReady,
+    currentUser,
+    allServiceChatRequests,
+    showBuyApplicantsFullScreen,
+    activeServiceChatRequest,
+  ]);
+
+  const monitoredServiceChatKey = useMemo(
+    () => monitoredServiceChatDescriptors.map((d) => `${d.id}:${d.roleField}`).join('|'),
+    [monitoredServiceChatDescriptors]
+  );
+
+  // Real-time Firestore listeners for Seeker <-> User hire chat messages + delivery acknowledgement
+  useEffect(() => {
+    const unsubsMap = serviceChatMsgUnsubsRef.current;
+    if (!authReady || !currentUser) {
+      unsubsMap.forEach((unsub) => unsub());
+      unsubsMap.clear();
+      setServiceChatMessagesByReqId({});
+      return;
+    }
+
+    const activeKeys = new Set(
+      monitoredServiceChatDescriptors.map((d) => `${d.id}:${d.roleField}`)
+    );
+    Array.from(unsubsMap.keys()).forEach((key) => {
+      if (!activeKeys.has(key)) {
+        const unsub = unsubsMap.get(key);
+        unsub?.();
+        unsubsMap.delete(key);
+      }
+    });
+
+    monitoredServiceChatDescriptors.forEach((desc) => {
+      const subKey = `${desc.id}:${desc.roleField}`;
+      if (unsubsMap.has(subKey)) return;
+
+      const messagesPath = `serviceHireRequests/${desc.id}/messages`;
+      const messagesQuery = query(
+        collection(db, 'serviceHireRequests', desc.id, 'messages'),
+        where(desc.roleField, '==', currentUser.uid)
+      );
+
+      const unsub = onSnapshot(
+        messagesQuery,
+        (snapshot) => {
+          const loaded: ServiceHireMessage[] = [];
+          const unackedIncomingIds: string[] = [];
+
+          snapshot.forEach((docSnap) => {
+            const d = docSnap.data() as Record<string, unknown>;
+            const roleRaw = String(d.senderRole ?? '');
+            const senderId = String(d.senderId ?? '');
+            const receivedByRecipient = Boolean(d.receivedByRecipient);
+            const msg: ServiceHireMessage = {
+              id: docSnap.id,
+              requestId: String(d.requestId ?? desc.id),
+              serviceId: String(d.serviceId ?? desc.serviceId),
+              providerId: String(d.providerId ?? desc.providerId),
+              hirerId: String(d.hirerId ?? desc.hirerId),
+              senderId,
+              senderName: String(d.senderName ?? 'User'),
+              senderRole: roleRaw === 'seeker' ? 'seeker' : 'hirer',
+              senderPhotoUrl: String(d.senderPhotoUrl ?? ''),
+              text: String(d.text ?? ''),
+              receivedByRecipient,
+              receivedAtMs: extractTimestampMs(d.receivedAt),
+              createdAtMs: extractTimestampMs(d.createdAt) ?? Date.now(),
+            };
+            loaded.push(msg);
+
+            if (
+              senderId &&
+              senderId !== currentUser.uid &&
+              !receivedByRecipient &&
+              !serviceAckedMessageIdsRef.current.has(`${desc.id}/${docSnap.id}`)
+            ) {
+              unackedIncomingIds.push(docSnap.id);
+            }
+          });
+
+          loaded.sort((a, b) => (a.createdAtMs ?? 0) - (b.createdAtMs ?? 0));
+          setServiceChatMessagesByReqId((prev) => ({ ...prev, [desc.id]: loaded }));
+
+          if (unackedIncomingIds.length > 0 && auth.currentUser?.emailVerified) {
+            unackedIncomingIds.forEach((id) =>
+              serviceAckedMessageIdsRef.current.add(`${desc.id}/${id}`)
+            );
+            const ackBatch = writeBatch(db);
+            unackedIncomingIds.slice(0, 50).forEach((msgId) => {
+              const msgRef = doc(db, 'serviceHireRequests', desc.id, 'messages', msgId);
+              ackBatch.update(msgRef, {
+                receivedByRecipient: true,
+                receivedAt: serverTimestamp(),
+              });
+            });
+            void ackBatch.commit().catch(() => {
+              unackedIncomingIds.forEach((id) =>
+                serviceAckedMessageIdsRef.current.delete(`${desc.id}/${id}`)
+              );
+            });
+          }
+        },
+        (error) => {
+          const { userMessage } = reportFirestoreError(
+            error,
+            OperationType.LIST,
+            messagesPath,
+            'App:serviceChatMessagesListener'
+          );
+          setBuyChatError(userMessage);
+        }
+      );
+
+      unsubsMap.set(subKey, unsub);
+    });
+  }, [authReady, currentUser, monitoredServiceChatKey, monitoredServiceChatDescriptors]);
+
+  useEffect(() => {
+    const unsubsMap = serviceChatMsgUnsubsRef.current;
+    return () => {
+      unsubsMap.forEach((unsub) => unsub());
+      unsubsMap.clear();
+    };
+  }, []);
+
   const sendTypingStatus = async (req: ListingBuyRequest, isTyping: boolean) => {
     if (!authReady || !currentUser || !auth.currentUser?.emailVerified) return;
     if (req.status === 'declined') return;
@@ -6423,22 +7822,75 @@ export default function App() {
     }
   };
 
+  const sendServiceTypingStatus = async (req: ServiceHireRequest, isTyping: boolean) => {
+    if (!authReady || !currentUser || !auth.currentUser?.emailVerified) return;
+    if (req.status !== 'pending' && req.status !== 'accepted') return;
+    const isSeeker = currentUser.uid === req.providerId;
+    const isHirer = currentUser.uid === req.hirerId;
+    if (!isSeeker && !isHirer) return;
+
+    const nowMs = Date.now();
+    const prev = lastServiceTypingSentRef.current;
+    if (
+      prev &&
+      prev.requestId === req.id &&
+      prev.isTyping === isTyping &&
+      (isTyping ? nowMs - prev.sentAtMs < 2500 : true)
+    ) {
+      return;
+    }
+
+    lastServiceTypingSentRef.current = { requestId: req.id, isTyping, sentAtMs: nowMs };
+    const reqRef = doc(db, 'serviceHireRequests', req.id);
+    const updatePayload = isSeeker
+      ? { providerTyping: isTyping, providerTypingAt: serverTimestamp() }
+      : { hirerTyping: isTyping, hirerTypingAt: serverTimestamp() };
+    try {
+      await updateDoc(reqRef, updatePayload);
+    } catch {
+      // Non-critical typing indicator update
+    }
+  };
+
   const handleBuyChatInputChange = (nextValue: string) => {
     setBuyChatInput(nextValue);
-    if (!activeBuyChatRequest || activeBuyChatRequest.status === 'declined') return;
-    if (typingStopTimeoutRef.current !== null) {
-      window.clearTimeout(typingStopTimeoutRef.current);
-      typingStopTimeoutRef.current = null;
-    }
-    if (nextValue.trim().length > 0) {
-      void sendTypingStatus(activeBuyChatRequest, true);
-      const targetReq = activeBuyChatRequest;
-      typingStopTimeoutRef.current = window.setTimeout(() => {
+    if (activeBuyChatRequest && activeBuyChatRequest.status !== 'declined') {
+      if (typingStopTimeoutRef.current !== null) {
+        window.clearTimeout(typingStopTimeoutRef.current);
         typingStopTimeoutRef.current = null;
-        void sendTypingStatus(targetReq, false);
-      }, 3000);
-    } else {
-      void sendTypingStatus(activeBuyChatRequest, false);
+      }
+      if (nextValue.trim().length > 0) {
+        void sendTypingStatus(activeBuyChatRequest, true);
+        const targetReq = activeBuyChatRequest;
+        typingStopTimeoutRef.current = window.setTimeout(() => {
+          typingStopTimeoutRef.current = null;
+          void sendTypingStatus(targetReq, false);
+        }, 3000);
+      } else {
+        void sendTypingStatus(activeBuyChatRequest, false);
+      }
+      return;
+    }
+
+    if (
+      activeServiceChatRequest &&
+      (activeServiceChatRequest.status === 'pending' ||
+        activeServiceChatRequest.status === 'accepted')
+    ) {
+      if (serviceTypingStopTimeoutRef.current !== null) {
+        window.clearTimeout(serviceTypingStopTimeoutRef.current);
+        serviceTypingStopTimeoutRef.current = null;
+      }
+      if (nextValue.trim().length > 0) {
+        void sendServiceTypingStatus(activeServiceChatRequest, true);
+        const targetReq = activeServiceChatRequest;
+        serviceTypingStopTimeoutRef.current = window.setTimeout(() => {
+          serviceTypingStopTimeoutRef.current = null;
+          void sendServiceTypingStatus(targetReq, false);
+        }, 3000);
+      } else {
+        void sendServiceTypingStatus(activeServiceChatRequest, false);
+      }
     }
   };
 
@@ -6457,47 +7909,111 @@ export default function App() {
     };
   }, [activeBuyChatRequest?.id, showBuyApplicantsFullScreen]);
 
-  // Auto-scroll buy chat to newest message or typing indicator
+  useEffect(() => {
+    const currentReq = activeServiceChatRequest;
+    const isOpen = showBuyApplicantsFullScreen;
+    return () => {
+      if (serviceTypingStopTimeoutRef.current !== null) {
+        window.clearTimeout(serviceTypingStopTimeoutRef.current);
+        serviceTypingStopTimeoutRef.current = null;
+      }
+      if (isOpen && currentReq) {
+        void sendServiceTypingStatus(currentReq, false);
+      }
+    };
+  }, [activeServiceChatRequest?.id, showBuyApplicantsFullScreen]);
+
+  // Auto-scroll chat to newest message or typing indicator
   const activePartnerTypingNow = Boolean(
     currentUser &&
-      activeBuyChatRequest &&
-      isPartnerCurrentlyTyping(activeBuyChatRequest, currentUser.uid, Date.now() + typingTick * 0)
+      ((activeBuyChatRequest &&
+        isPartnerCurrentlyTyping(activeBuyChatRequest, currentUser.uid, Date.now() + typingTick * 0)) ||
+        (activeServiceChatRequest &&
+          isServicePartnerCurrentlyTyping(
+            activeServiceChatRequest,
+            currentUser.uid,
+            Date.now() + typingTick * 0
+          )))
   );
   useEffect(() => {
-    if (showBuyApplicantsFullScreen && activeBuyChatRequest && (buyChatMessages.length > 0 || activePartnerTypingNow)) {
+    if (
+      showBuyApplicantsFullScreen &&
+      ((activeBuyChatRequest && (buyChatMessages.length > 0 || activePartnerTypingNow)) ||
+        (activeServiceChatRequest && (serviceChatMessages.length > 0 || activePartnerTypingNow)))
+    ) {
       buyChatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
     }
-  }, [showBuyApplicantsFullScreen, activeBuyChatRequest?.id, buyChatMessages.length, activePartnerTypingNow]);
+  }, [
+    showBuyApplicantsFullScreen,
+    activeBuyChatRequest?.id,
+    activeServiceChatRequest?.id,
+    buyChatMessages.length,
+    serviceChatMessages.length,
+    activePartnerTypingNow,
+  ]);
 
-  const handleRemoveContact = async (reqId: string, e?: React.MouseEvent) => {
+  const persistHiddenChatContacts = (uid: string, nextSet: Set<string>) => {
+    try {
+      localStorage.setItem(
+        `hidden_chat_contacts_${uid}`,
+        JSON.stringify(Array.from(nextSet))
+      );
+    } catch {
+      // Ignore storage error
+    }
+  };
+
+  const handleRemoveContact = async (
+    reqId: string,
+    e?: React.MouseEvent,
+    kind: 'buy' | 'service' = 'buy',
+    serviceStatus?: ServiceHireRequest['status']
+  ) => {
     if (e) e.stopPropagation();
     if (!currentUser) return;
     triggerClickSound();
-    if (!window.confirm('Are you sure you want to remove this contact and chat?')) return;
+    const selKey = `${kind}:${reqId}`;
     setDeletingContactId(reqId);
     try {
-      await deleteDoc(doc(db, 'listingBuyRequests', reqId));
-      if (activeBuyChatRequestId === reqId) {
-        setActiveBuyChatRequestId(null);
+      if (kind === 'service' && serviceStatus === 'accepted') {
+        const nextHidden = new Set(hiddenChatContactIds);
+        nextHidden.add(selKey);
+        setHiddenChatContactIds(nextHidden);
+        persistHiddenChatContacts(currentUser.uid, nextHidden);
+        if (activeServiceChatRequestId === reqId) {
+          setActiveServiceChatRequestId(null);
+        }
+      } else {
+        const colName = kind === 'service' ? 'serviceHireRequests' : 'listingBuyRequests';
+        await deleteDoc(doc(db, colName, reqId));
+        if (kind === 'buy' && activeBuyChatRequestId === reqId) {
+          setActiveBuyChatRequestId(null);
+        }
+        if (kind === 'service' && activeServiceChatRequestId === reqId) {
+          setActiveServiceChatRequestId(null);
+        }
       }
-      selectedContactIds.delete(reqId);
-      setSelectedContactIds(new Set(selectedContactIds));
+      const nextSel = new Set(selectedContactIds);
+      nextSel.delete(selKey);
+      nextSel.delete(reqId);
+      setSelectedContactIds(nextSel);
       setAppNotice({
         type: 'success',
-        title: 'Contact Removed',
-        message: 'The contact and chat have been successfully removed.',
+        title: 'Contact Cleared',
+        message: 'The contact has been cleared from your list.',
       });
     } catch (error) {
+      const colName = kind === 'service' ? 'serviceHireRequests' : 'listingBuyRequests';
       const { userMessage } = reportFirestoreError(
         error,
         OperationType.DELETE,
-        `listingBuyRequests/${reqId}`,
+        `${colName}/${reqId}`,
         'App:handleRemoveContact',
-        'Could not remove contact. Please try again.'
+        'Could not clear contact. Please try again.'
       );
       setAppNotice({
         type: 'error',
-        title: 'Failed to remove contact',
+        title: 'Failed to clear contact',
         message: userMessage,
       });
     } finally {
@@ -6508,35 +8024,62 @@ export default function App() {
   const handleRemoveSelectedContacts = async () => {
     if (!currentUser || selectedContactIds.size === 0) return;
     triggerClickSound();
-    if (!window.confirm(`Are you sure you want to remove ${selectedContactIds.size} selected contact(s) and their chats?`)) return;
     setIsBulkDeleting(true);
     try {
       const batch = writeBatch(db);
-      for (const reqId of selectedContactIds) {
-        batch.delete(doc(db, 'listingBuyRequests', reqId));
-        if (activeBuyChatRequestId === reqId) {
-          setActiveBuyChatRequestId(null);
+      let hasFirestoreDeletes = false;
+      const nextHidden = new Set(hiddenChatContactIds);
+      let hiddenChanged = false;
+
+      for (const rawKey of selectedContactIds) {
+        if (rawKey.startsWith('service:')) {
+          const reqId = rawKey.slice('service:'.length);
+          const srvReq = allServiceChatRequests.find((r) => r.id === reqId);
+          if (!srvReq || srvReq.status === 'accepted') {
+            nextHidden.add(rawKey);
+            hiddenChanged = true;
+          } else {
+            batch.delete(doc(db, 'serviceHireRequests', reqId));
+            hasFirestoreDeletes = true;
+          }
+          if (activeServiceChatRequestId === reqId) {
+            setActiveServiceChatRequestId(null);
+          }
+        } else {
+          const reqId = rawKey.startsWith('buy:') ? rawKey.slice('buy:'.length) : rawKey;
+          batch.delete(doc(db, 'listingBuyRequests', reqId));
+          hasFirestoreDeletes = true;
+          if (activeBuyChatRequestId === reqId) {
+            setActiveBuyChatRequestId(null);
+          }
         }
       }
-      await batch.commit();
+
+      if (hasFirestoreDeletes) {
+        await batch.commit();
+      }
+      if (hiddenChanged) {
+        setHiddenChatContactIds(nextHidden);
+        persistHiddenChatContacts(currentUser.uid, nextHidden);
+      }
       setSelectedContactIds(new Set());
       setIsDeleteMode(false);
       setAppNotice({
         type: 'success',
-        title: 'Contacts Removed',
-        message: 'Selected contacts and chats have been successfully removed.',
+        title: 'Contacts Cleared',
+        message: 'Selected contacts have been cleared.',
       });
     } catch (error) {
       const { userMessage } = reportFirestoreError(
         error,
         OperationType.DELETE,
-        'listingBuyRequests',
+        'contacts',
         'App:handleRemoveSelectedContacts',
-        'Could not remove selected contacts. Please try again.'
+        'Could not clear selected contacts. Please try again.'
       );
       setAppNotice({
         type: 'error',
-        title: 'Failed to remove contacts',
+        title: 'Failed to clear contacts',
         message: userMessage,
       });
     } finally {
@@ -6652,6 +8195,123 @@ export default function App() {
     }
   };
 
+  const handleSendServiceChatMessage = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeServiceChatRequest) return;
+    if (!currentUser) {
+      setAuthError(null);
+      setShowAuthModal(true);
+      return;
+    }
+    if (!currentUser.emailVerified) {
+      try {
+        await currentUser.reload();
+        if (auth.currentUser?.emailVerified) {
+          await auth.currentUser.getIdToken(true);
+        }
+      } catch {
+        // Ignore reload error; handled below
+      }
+      if (!auth.currentUser?.emailVerified) {
+        setBuyChatError('Please verify your email address before sending chat messages.');
+        return;
+      }
+    }
+    if (
+      activeServiceChatRequest.status !== 'pending' &&
+      activeServiceChatRequest.status !== 'accepted'
+    ) {
+      setBuyChatError(`Chat is closed for ${activeServiceChatRequest.status} hire requests.`);
+      return;
+    }
+
+    const trimmed = buyChatInput.trim().slice(0, 500);
+    if (!trimmed || isSendingBuyChat) return;
+
+    const isSeeker = currentUser.uid === activeServiceChatRequest.providerId;
+    const isHirer = currentUser.uid === activeServiceChatRequest.hirerId;
+    if (!isSeeker && !isHirer) return;
+
+    if (serviceTypingStopTimeoutRef.current !== null) {
+      window.clearTimeout(serviceTypingStopTimeoutRef.current);
+      serviceTypingStopTimeoutRef.current = null;
+    }
+    lastServiceTypingSentRef.current = {
+      requestId: activeServiceChatRequest.id,
+      isTyping: false,
+      sentAtMs: Date.now(),
+    };
+
+    const senderRole: 'seeker' | 'hirer' = isSeeker ? 'seeker' : 'hirer';
+    const senderName = (
+      currentUser.displayName ||
+      currentUser.email?.split('@')[0] ||
+      (isSeeker ? 'Seeker' : 'User')
+    ).slice(0, 80);
+    const senderPhotoUrl = getHttpsPhotoUrl(currentUser.photoURL);
+    const messageId = `smsg_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    const reqRef = doc(db, 'serviceHireRequests', activeServiceChatRequest.id);
+    const messageRef = doc(
+      db,
+      'serviceHireRequests',
+      activeServiceChatRequest.id,
+      'messages',
+      messageId
+    );
+    const payload = {
+      requestId: activeServiceChatRequest.id,
+      serviceId: activeServiceChatRequest.serviceId,
+      providerId: activeServiceChatRequest.providerId,
+      hirerId: activeServiceChatRequest.hirerId,
+      senderId: currentUser.uid,
+      senderName,
+      senderRole,
+      senderPhotoUrl,
+      text: trimmed,
+      receivedByRecipient: false,
+      createdAt: serverTimestamp(),
+    };
+    const clearTypingUpdate = isSeeker
+      ? { providerTyping: false, providerTypingAt: serverTimestamp() }
+      : { hirerTyping: false, hirerTypingAt: serverTimestamp() };
+
+    const sendWithBatch = async () => {
+      const batch = writeBatch(db);
+      batch.set(messageRef, payload);
+      batch.update(reqRef, clearTypingUpdate);
+      await batch.commit();
+    };
+
+    setIsSendingBuyChat(true);
+    setBuyChatError(null);
+    try {
+      try {
+        await sendWithBatch();
+      } catch (err) {
+        const { errorCode } = extractErrorDetails(err);
+        if (errorCode === 'permission-denied') {
+          await currentUser.reload();
+          await currentUser.getIdToken(true);
+          await sendWithBatch();
+        } else {
+          throw err;
+        }
+      }
+      setBuyChatInput('');
+    } catch (error) {
+      const { userMessage } = reportFirestoreError(
+        error,
+        OperationType.CREATE,
+        `serviceHireRequests/${activeServiceChatRequest.id}/messages/${messageId}`,
+        'App:handleSendServiceChatMessage',
+        'Could not send message. Please try again.'
+      );
+      setBuyChatError(userMessage);
+    } finally {
+      setIsSendingBuyChat(false);
+    }
+  };
+
   const handleOpenOfferServiceModal = () => {
     setServiceFormError(null);
     if (!currentUser) {
@@ -6753,8 +8413,13 @@ export default function App() {
         hiredByUserName: '',
         hiredByUserPhotoUrl: '',
         rating: 0,
+        ratingCount: 0,
         createdAt: serverTimestamp(),
       });
+
+      if (userCoords) {
+        prevSeekerGpsRef.current = { lat: userCoords.lat, lng: userCoords.lng };
+      }
 
       setServiceTitle('');
       setServiceSkills('');
@@ -6887,7 +8552,7 @@ export default function App() {
     }
   };
 
-  const handleOpenHireModal = (service: ServiceOffer) => {
+  const handleOpenHireModal = (service: ServiceOffer, openedFromSeekers = false) => {
     setHireFormError(null);
     if (!currentUser) {
       setAuthError(null);
@@ -6895,46 +8560,6 @@ export default function App() {
       return;
     }
     if (currentUser.uid === service.providerId) return;
-    const existingReq = myHireRequestsByServiceId.get(service.id);
-    setHireDate(existingReq?.hireDate || getTodayDateString());
-    setHireTime(existingReq?.hireTime || getDefaultTimeString());
-    setHireNote(existingReq?.note || '');
-    setHireTargetService(service);
-  };
-
-  // One-tap Hire Service from the map Seeker card (mirrors handleApplyToPost)
-  const handleQuickHireService = async (service: ServiceOffer) => {
-    if (!currentUser) {
-      setAuthError(null);
-      setShowAuthModal(true);
-      return;
-    }
-    if (!currentUser.emailVerified) {
-      try {
-        await currentUser.reload();
-        if (auth.currentUser?.emailVerified) {
-          await auth.currentUser.getIdToken(true);
-        }
-      } catch {
-        // Handled below
-      }
-      if (!auth.currentUser?.emailVerified) {
-        setAppNotice({
-          type: 'warning',
-          title: 'Email Verification Required',
-          message: 'Please verify your email address before hiring a service.',
-        });
-        return;
-      }
-    }
-    if (service.providerId === currentUser.uid) {
-      setAppNotice({
-        type: 'warning',
-        title: 'Cannot Hire',
-        message: 'You cannot hire your own service.',
-      });
-      return;
-    }
     if (service.status !== 'available') {
       setAppNotice({
         type: 'warning',
@@ -6943,107 +8568,65 @@ export default function App() {
       });
       return;
     }
-
-    const hireRequestId = `${service.id}_${currentUser.uid}`;
-    const hirerName = (
-      currentUser.displayName ||
-      currentUser.email?.split('@')[0] ||
-      'User'
-    ).slice(0, 80);
-    const hirerPhotoUrl = getHttpsPhotoUrl(currentUser.photoURL);
-    const reqRef = doc(db, 'serviceHireRequests', hireRequestId);
-    let opType: OperationType = OperationType.CREATE;
-
-    setIsQuickHiringServiceId(service.id);
-    try {
-      const localExisting = myServiceHireRequests.find((r) => r.serviceId === service.id) ?? null;
-      let existingStatus: ServiceHireRequest['status'] | null = localExisting?.status ?? null;
-
-      if (!existingStatus) {
-        try {
-          const snap = await getDocFromServer(reqRef);
-          if (snap.exists()) {
-            const st = String(snap.data().status ?? '');
-            if (st === 'pending' || st === 'accepted' || st === 'declined' || st === 'completed') {
-              existingStatus = st;
-            }
-          }
-        } catch {
-          // Document may not exist yet
-        }
-      }
-
-      if (existingStatus === 'pending') {
-        setAppNotice({
-          type: 'warning',
-          title: 'Hire Request Pending',
-          message: 'Your hire request is already waiting for the seeker to accept.',
-        });
-        return;
-      }
-      if (existingStatus === 'accepted') {
-        setAppNotice({
-          type: 'warning',
-          title: 'Already Accepted',
-          message: 'Your hire request has already been accepted.',
-        });
-        return;
-      }
-
-      const fallbackCenter = mapInstanceRef.current?.getCenter();
-      const coordsPayload: Record<string, number> = userCoords
-        ? { hirerLat: userCoords.lat, hirerLng: userCoords.lng }
-        : fallbackCenter
-        ? { hirerLat: fallbackCenter.lat, hirerLng: fallbackCenter.lng }
-        : {};
-
-      if (existingStatus === 'declined' || existingStatus === 'completed') {
-        opType = OperationType.UPDATE;
-        await updateDoc(reqRef, {
-          serviceTitle: service.title.slice(0, 100),
-          rate: service.rate.slice(0, 40),
-          providerName: service.providerName.slice(0, 80),
-          hireDate: getTodayDateString(),
-          hireTime: getDefaultTimeString(),
-          note: '',
-          status: 'pending',
-          hirerName,
-          hirerPhotoUrl,
-          ...coordsPayload,
-          createdAt: serverTimestamp(),
-        });
-      } else {
-        opType = OperationType.CREATE;
-        await setDoc(reqRef, {
-          serviceId: service.id,
-          serviceTitle: service.title.slice(0, 100),
-          rate: service.rate.slice(0, 40),
-          providerId: service.providerId,
-          providerName: service.providerName.slice(0, 80),
-          hirerId: currentUser.uid,
-          hirerName,
-          hirerPhotoUrl,
-          ...coordsPayload,
-          hireDate: getTodayDateString(),
-          hireTime: getDefaultTimeString(),
-          note: '',
-          status: 'pending',
-          createdAt: serverTimestamp(),
-        });
-      }
-      setAppNotice(null);
-    } catch (error) {
-      const { userMessage } = reportFirestoreError(
-        error,
-        opType,
-        `serviceHireRequests/${hireRequestId}`,
-        'App:handleQuickHireService',
-        'Could not send hire request. Please try again.'
-      );
-      setAppNotice({ type: 'error', title: 'Hire Service Failed', message: userMessage });
-    } finally {
-      setIsQuickHiringServiceId(null);
+    const existingReq = myHireRequestsByServiceId.get(service.id);
+    if (existingReq?.status === 'pending') {
+      setAppNotice({
+        type: 'warning',
+        title: 'Hire Request Pending',
+        message: 'Your hire request is already waiting for the seeker to accept.',
+      });
+      return;
     }
+    if (existingReq?.status === 'accepted') {
+      setAppNotice({
+        type: 'warning',
+        title: 'Already Accepted',
+        message: 'Your hire request has already been accepted.',
+      });
+      return;
+    }
+
+    setHireDate(existingReq?.hireDate || getTodayDateString());
+    setHireTime(existingReq?.hireTime || getDefaultTimeString());
+    setHireNote(existingReq?.note || '');
+    setHirePhone(sanitizePhoneInput(existingReq?.hirerPhone || userContactPhone));
+    setHireLocationResults([]);
+    setHireOpenedFromSeekers(openedFromSeekers);
+    setPickingFor(null);
+
+    if (typeof existingReq?.hirerLat === 'number' && typeof existingReq?.hirerLng === 'number') {
+      const savedName =
+        existingReq.hirerLocationName ||
+        `${existingReq.hirerLat.toFixed(4)}°, ${existingReq.hirerLng.toFixed(4)}°`;
+      setHireCoords({ lat: existingReq.hirerLat, lng: existingReq.hirerLng, name: savedName });
+      setHireLocationQuery(savedName);
+      if (!existingReq.hirerLocationName) {
+        void reverseGeocode(existingReq.hirerLat, existingReq.hirerLng).then((resolved) => {
+          setHireCoords((prev) =>
+            prev && prev.lat === existingReq.hirerLat && prev.lng === existingReq.hirerLng
+              ? { ...prev, name: resolved }
+              : prev
+          );
+          setHireLocationQuery(resolved);
+        });
+      }
+    } else if (userCoords) {
+      const gpsLabel = `${userCoords.lat.toFixed(4)}°, ${userCoords.lng.toFixed(4)}°`;
+      setHireCoords({ lat: userCoords.lat, lng: userCoords.lng, name: gpsLabel });
+      setHireLocationQuery(gpsLabel);
+      void reverseGeocode(userCoords.lat, userCoords.lng).then((resolved) => {
+        setHireCoords((prev) =>
+          prev && prev.lat === userCoords.lat && prev.lng === userCoords.lng
+            ? { ...prev, name: resolved }
+            : prev
+        );
+        setHireLocationQuery(resolved);
+      });
+    } else {
+      setHireCoords(null);
+      setHireLocationQuery('');
+    }
+    setHireTargetService(service);
   };
 
   const handleSubmitHireRequest = async (e: React.FormEvent) => {
@@ -7085,9 +8668,28 @@ export default function App() {
     ).slice(0, 80);
     const hirerPhotoUrl = getHttpsPhotoUrl(currentUser.photoURL);
     const note = hireNote.trim().slice(0, 300);
+    const cleanedHirerPhone = sanitizePhoneInput(hirePhone).trim();
 
     setIsSubmittingHire(true);
     try {
+      let resolvedCoords = hireCoords;
+      if (!resolvedCoords && hireLocationQuery.trim()) {
+        const data = await searchLocations(hireLocationQuery.trim(), 1);
+        if (data.length > 0) {
+          resolvedCoords = {
+            lat: parseFloat(data[0].lat),
+            lng: parseFloat(data[0].lon),
+            name: data[0].display_name.slice(0, 200),
+          };
+        }
+      }
+      if (!resolvedCoords) {
+        setHireFormError(
+          'Please set the gig location (search an address, use My Location, or Pick on Map).'
+        );
+        return;
+      }
+
       const reqRef = doc(db, 'serviceHireRequests', hireRequestId);
       let existingStatus: string | null = null;
       try {
@@ -7108,14 +8710,23 @@ export default function App() {
         return;
       }
 
-      const fallbackCenter = mapInstanceRef.current?.getCenter();
-      const coordsPayload: Record<string, number> = userCoords
-        ? { hirerLat: userCoords.lat, hirerLng: userCoords.lng }
-        : fallbackCenter
-        ? { hirerLat: fallbackCenter.lat, hirerLng: fallbackCenter.lng }
-        : {};
+      if (cleanedHirerPhone) {
+        setUserContactPhone(cleanedHirerPhone);
+        try {
+          localStorage.setItem(`user_contact_phone_${currentUser.uid}`, cleanedHirerPhone);
+        } catch {
+          // Ignore storage errors
+        }
+      }
 
-      if (existingStatus === 'declined' || existingStatus === 'completed') {
+      const hirerLocationName = resolvedCoords.name.slice(0, 200);
+      const coordsPayload = {
+        hirerLat: resolvedCoords.lat,
+        hirerLng: resolvedCoords.lng,
+        hirerLocationName,
+      };
+
+      if (existingStatus === 'declined' || existingStatus === 'completed' || existingStatus === 'cancelled') {
         await updateDoc(reqRef, {
           serviceTitle: hireTargetService.title.slice(0, 100),
           rate: hireTargetService.rate.slice(0, 40),
@@ -7126,7 +8737,13 @@ export default function App() {
           status: 'pending',
           hirerName,
           hirerPhotoUrl,
+          hirerPhone: cleanedHirerPhone,
           ...coordsPayload,
+          cancelReason: deleteField(),
+          cancelledBy: deleteField(),
+          cancelledByUserId: deleteField(),
+          cancelledByName: deleteField(),
+          cancelledAt: deleteField(),
           createdAt: serverTimestamp(),
         });
       } else {
@@ -7139,6 +8756,7 @@ export default function App() {
           hirerId: currentUser.uid,
           hirerName,
           hirerPhotoUrl,
+          hirerPhone: cleanedHirerPhone,
           ...coordsPayload,
           hireDate,
           hireTime,
@@ -7151,11 +8769,14 @@ export default function App() {
       const hiredProviderName = hireTargetService.providerName;
       setHireTargetService(null);
       setHireNote('');
+      setHireLocationQuery('');
+      setHireLocationResults([]);
+      setHireCoords(null);
       setHireFormError(null);
       setAppNotice({
         type: 'success',
         title: 'Hire Request Sent',
-        message: `Your request to hire ${hiredProviderName} has been sent.`,
+        message: `Your request to hire ${hiredProviderName} at ${hirerLocationName} has been sent.`,
       });
     } catch (error) {
       const { userMessage } = reportFirestoreError(
@@ -7299,6 +8920,9 @@ export default function App() {
       if (typeof reqData.hirerLat === 'number' && typeof reqData.hirerLng === 'number') {
         serviceUpdatePayload.hirerLat = reqData.hirerLat;
         serviceUpdatePayload.hirerLng = reqData.hirerLng;
+      }
+      if (typeof reqData.hirerLocationName === 'string' && reqData.hirerLocationName.trim()) {
+        serviceUpdatePayload.hirerLocationName = reqData.hirerLocationName.trim().slice(0, 200);
       }
       if ('providerPhotoUrl' in srvData && !isValidOptionalHttpsUrl(srvData.providerPhotoUrl)) {
         serviceUpdatePayload.providerPhotoUrl = '';
@@ -7559,12 +9183,29 @@ export default function App() {
         'Client'
       ).slice(0, 80);
 
+      const prevRatingCount =
+        typeof ratingTargetService.ratingCount === 'number' && ratingTargetService.ratingCount > 0
+          ? ratingTargetService.ratingCount
+          : ratingTargetService.rating > 0
+          ? 1
+          : 0;
+      const nextRatingCount = prevRatingCount + 1;
+      const nextAvgRating = Number(
+        (
+          ((ratingTargetService.rating > 0 ? ratingTargetService.rating : 0) * prevRatingCount +
+            stars) /
+          nextRatingCount
+        ).toFixed(2)
+      );
+
       const serviceCompletePayload: Record<string, unknown> = {
         status: 'available',
-        rating: stars,
+        rating: nextAvgRating,
+        ratingCount: nextRatingCount,
         hiredByUserId: '',
         hiredByUserName: '',
         hiredByUserPhotoUrl: '',
+        hirerLocationName: '',
         customStatus: '',
       };
       if (
@@ -7587,10 +9228,11 @@ export default function App() {
         hireReqUpdatePayload.hirerPhotoUrl = '';
       }
 
+      const ratingDocId = `${ratingTargetService.id}_${currentUser.uid}`;
       const batch = writeBatch(db);
       batch.update(doc(db, 'services', ratingTargetService.id), serviceCompletePayload);
       batch.update(doc(db, 'serviceHireRequests', hireReqId), hireReqUpdatePayload);
-      batch.set(doc(db, 'serviceRatings', ratingTargetService.id), {
+      batch.set(doc(db, 'serviceRatings', ratingDocId), {
         serviceId: ratingTargetService.id,
         fromUserId: currentUser.uid,
         fromUserName,
@@ -7612,9 +9254,9 @@ export default function App() {
       setAppNotice(null);
       setCongratulationInfo({
         role: 'owner',
-        contextLabel: 'Service Completed',
+        contextLabel: 'Gig Completed',
         title: 'Congratulations!',
-        subtitle: `You completed this service with ${completedPartnerName} and gave a ${stars}-star rating!`,
+        subtitle: `You marked this gig completed with ${completedPartnerName} and gave a ${stars}-star rating!`,
         stars,
         comment,
         partnerName: completedPartnerName,
@@ -7635,76 +9277,164 @@ export default function App() {
     }
   };
 
-  const handleCompleteServiceAsSeeker = async (service: ServiceOffer) => {
-    if (!currentUser || currentUser.uid !== service.providerId || processingServiceId) return;
-    if (service.status !== 'in_progress') {
-      setAppNotice({
-        type: 'warning',
-        title: 'Cannot Complete',
-        message: 'This service is not currently in progress.',
-      });
+  const handleOpenCancelGigModal = (
+    role: 'hirer' | 'seeker',
+    service?: ServiceOffer | null,
+    hireRequest?: ServiceHireRequest | null
+  ) => {
+    triggerClickSound();
+    setCancelGigError(null);
+    setCancelGigReason('');
+    setCancelGigTarget({
+      role,
+      service: service ?? null,
+      hireRequest: hireRequest ?? null,
+    });
+  };
+
+  const handleCancelGig = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setCancelGigError(null);
+    if (!currentUser || !cancelGigTarget) return;
+
+    const trimmedReason = cancelGigReason.trim().slice(0, 300);
+    if (!trimmedReason) {
+      setCancelGigError('Please enter a reason for cancelling this gig.');
       return;
     }
 
-    setProcessingServiceId(service.id);
+    setIsSubmittingCancelGig(true);
     try {
-      const serviceRef = doc(db, 'services', service.id);
-      const acceptedReq = incomingServiceHireRequests.find(
-        (r) => r.serviceId === service.id && r.status === 'accepted'
-      );
-      const targetHirerId = (acceptedReq?.hirerId || service.hiredByUserId || '').trim();
-      const hireReqId = `${service.id}_${targetHirerId || currentUser.uid}`;
-      const reqRef = doc(db, 'serviceHireRequests', hireReqId);
-
-      const serviceUpdatePayload: Record<string, unknown> = {
-        status: 'available',
-        hiredByUserId: '',
-        hiredByUserName: '',
-        hiredByUserPhotoUrl: '',
-        customStatus: '',
-      };
-      if (!isValidOptionalHttpsUrl(service.providerPhotoUrl)) {
-        serviceUpdatePayload.providerPhotoUrl = '';
+      let verified = currentUser.emailVerified;
+      if (!verified) {
+        try {
+          await currentUser.reload();
+          verified = auth.currentUser?.emailVerified ?? false;
+          if (verified) {
+            await auth.currentUser?.getIdToken(true);
+          }
+        } catch {
+          // Handled below
+        }
       }
-      if (!isValidOptionalHttpsUrl(service.hiredByUserPhotoUrl)) {
-        serviceUpdatePayload.hiredByUserPhotoUrl = '';
+      if (!verified) {
+        const msg = 'Email verification is required before cancelling a gig.';
+        setCancelGigError(msg);
+        setAppNotice({ type: 'warning', title: 'Email Verification Required', message: msg });
+        return;
       }
 
-      const reqUpdatePayload: Record<string, unknown> = { status: 'completed' };
-      if (acceptedReq && !isValidOptionalHttpsUrl(acceptedReq.hirerPhotoUrl)) {
-        reqUpdatePayload.hirerPhotoUrl = '';
+      const { role, service, hireRequest } = cancelGigTarget;
+      const actorName = (
+        currentUser.displayName ||
+        currentUser.email?.split('@')[0] ||
+        (role === 'seeker' ? 'Seeker' : 'User')
+      ).slice(0, 80);
+
+      const resolvedServiceId = service?.id || hireRequest?.serviceId || '';
+      if (!resolvedServiceId) {
+        setCancelGigError('Could not identify this gig.');
+        return;
       }
 
-      const batch = writeBatch(db);
-      batch.update(serviceRef, serviceUpdatePayload);
-      batch.update(reqRef, reqUpdatePayload);
-      await batch.commit();
+      const liveService = allServicesById.get(resolvedServiceId) || service || null;
+      const isPendingHirerCancel =
+        role === 'hirer' &&
+        hireRequest?.status === 'pending' &&
+        (!liveService || liveService.status !== 'in_progress');
 
-      if (selectedServiceId === service.id) {
-        setSelectedServiceId(null);
+      if (isPendingHirerCancel && hireRequest) {
+        const reqRef = doc(db, 'serviceHireRequests', hireRequest.id);
+        const reqUpdatePayload: Record<string, unknown> = {
+          status: 'cancelled',
+          cancelReason: trimmedReason,
+          cancelledBy: 'hirer',
+          cancelledByUserId: currentUser.uid,
+          cancelledByName: actorName,
+          cancelledAt: serverTimestamp(),
+        };
+        if (!isValidOptionalHttpsUrl(hireRequest.hirerPhotoUrl)) {
+          reqUpdatePayload.hirerPhotoUrl = '';
+        }
+        await updateDoc(reqRef, reqUpdatePayload);
+      } else {
+        const targetHirerId =
+          role === 'hirer'
+            ? currentUser.uid
+            : liveService?.hiredByUserId || hireRequest?.hirerId || '';
+        if (!targetHirerId) {
+          setCancelGigError('Could not find the active booking for this gig.');
+          return;
+        }
+        const hireReqId = hireRequest?.id || `${resolvedServiceId}_${targetHirerId}`;
+        const existingReq =
+          hireRequest ||
+          myServiceHireRequests.find((r) => r.id === hireReqId) ||
+          incomingServiceHireRequests.find((r) => r.id === hireReqId);
+
+        const serviceCancelPayload: Record<string, unknown> = {
+          status: 'available',
+          hiredByUserId: '',
+          hiredByUserName: '',
+          hiredByUserPhotoUrl: '',
+          hirerLocationName: '',
+          customStatus: '',
+          hirerLat: deleteField(),
+          hirerLng: deleteField(),
+        };
+        if (
+          liveService?.providerPhotoUrl &&
+          !isValidOptionalHttpsUrl(liveService.providerPhotoUrl)
+        ) {
+          serviceCancelPayload.providerPhotoUrl = '';
+        }
+
+        const hireReqCancelPayload: Record<string, unknown> = {
+          status: 'cancelled',
+          cancelReason: trimmedReason,
+          cancelledBy: role,
+          cancelledByUserId: currentUser.uid,
+          cancelledByName: actorName,
+          cancelledAt: serverTimestamp(),
+        };
+        if (existingReq && !isValidOptionalHttpsUrl(existingReq.hirerPhotoUrl)) {
+          hireReqCancelPayload.hirerPhotoUrl = '';
+        }
+
+        const batch = writeBatch(db);
+        batch.update(doc(db, 'services', resolvedServiceId), serviceCancelPayload);
+        batch.update(doc(db, 'serviceHireRequests', hireReqId), hireReqCancelPayload);
+        await batch.commit();
       }
-      setAppNotice(null);
-      setCongratulationInfo({
-        role: 'worker',
-        contextLabel: 'Gig Completed',
-        title: 'Congratulations!',
-        subtitle: `You successfully completed your gig${service.hiredByUserName ? ` for ${service.hiredByUserName}` : ''}!`,
-        stars: 5,
-        comment: 'Great job completing your service gig!',
-        partnerName: service.hiredByUserName || 'Client',
+
+      if (pickingGigDestForActiveService?.id === resolvedServiceId) {
+        setPickingGigDestForActiveService(null);
+      }
+      if (hirerTrackingServiceId === resolvedServiceId) {
+        setHirerTrackingServiceId(null);
+      }
+      setCancelGigTarget(null);
+      setCancelGigReason('');
+      setCancelGigError(null);
+      setAppNotice({
+        type: 'info',
+        title: 'Gig Cancelled',
+        message: `Cancelled with reason sent to the ${role === 'seeker' ? 'user' : 'seeker'}: "${trimmedReason}"`,
       });
-      playCelebrationSound(soundEnabledRef.current);
     } catch (error) {
       const { userMessage } = reportFirestoreError(
         error,
         OperationType.WRITE,
-        `services/${service.id}`,
-        'App:handleCompleteServiceAsSeeker',
-        'Could not complete this gig. Please try again.'
+        cancelGigTarget.service
+          ? `services/${cancelGigTarget.service.id}`
+          : 'serviceHireRequests',
+        'App:handleCancelGig',
+        'Could not cancel this gig. Please try again.'
       );
-      setAppNotice({ type: 'error', title: 'Complete Gig Failed', message: userMessage });
+      setCancelGigError(userMessage);
+      setAppNotice({ type: 'error', title: 'Cancel Gig Failed', message: userMessage });
     } finally {
-      setProcessingServiceId(null);
+      setIsSubmittingCancelGig(false);
     }
   };
 
@@ -8320,7 +10050,9 @@ export default function App() {
   return (
     <div
       className={`relative w-screen h-[100dvh] overflow-hidden font-sans bg-slate-950 text-slate-900 flex flex-col ${
-        pickingFor || pickingOwnerDestForService ? 'creating-pin-mode' : ''
+        pickingFor || pickingOwnerDestForService || pickingGigDestForActiveService
+          ? 'creating-pin-mode'
+          : ''
       }`}
     >
       {/* Startup Splash Image Screen (Shown First on App Start) */}
@@ -8338,17 +10070,49 @@ export default function App() {
             referrerPolicy="no-referrer"
             className="w-full h-full object-contain block bg-slate-950"
           />
-          <div className="absolute bottom-8 left-1/2 -translate-x-1/2 px-6 py-3 rounded-full bg-slate-950/70 backdrop-blur-md border border-white/20 text-white text-xs font-medium tracking-wide shadow-2xl pointer-events-none">
+          <div className="absolute bottom-8 left-1/2 -translate-x-1/2 px-6 py-3 rounded-full bg-white border border-slate-200 text-slate-900 text-xs font-semibold tracking-wide shadow-2xl pointer-events-none">
             Tap anywhere or wait 5s to enter map...
           </div>
         </div>
       )}
 
-      {/* Dismissible In-App Notification */}
+      {/* Main Map Area Above Bottom Bar with 3D Navigation Perspective */}
+      <div
+        className="relative flex-1 min-h-0 w-full overflow-hidden"
+        style={{
+          transform:
+            activeNavigationService ||
+            activeHirerTrackingService ||
+            activeNavigationPost ||
+            activeOwnerTrackingPost ||
+            activeItemRoute
+              ? 'perspective(1400px) rotateX(16deg)'
+              : 'none',
+          transformOrigin: 'bottom center',
+          transition: 'transform 0.6s cubic-bezier(0.16, 1, 0.3, 1)',
+        }}
+      >
+        {isGigNavBarHidden && (
+          <div className="absolute bottom-4 left-4 z-[1000]">
+            <button
+              type="button"
+              onClick={() => {
+                triggerClickSound();
+                setIsGigNavBarHidden(false);
+              }}
+              title="Restore Hidden Navigation Boards"
+              aria-label="Restore Hidden Navigation Boards"
+              className="w-11 h-11 rounded-full bg-cyan-600 hover:bg-cyan-700 text-white shadow-xl border-2 border-white flex items-center justify-center cursor-pointer transition-all active:scale-95 animate-bounce"
+            >
+              <Compass className="w-5 h-5" />
+            </button>
+          </div>
+        )}
+        {/* Dismissible In-App Notification */}
       {appNotice && (
         <div
           role="alert"
-          className={`fixed bottom-24 right-4 z-[1300] w-[calc(100%-2rem)] max-w-sm rounded-2xl bg-white/95 backdrop-blur-xl shadow-2xl border px-4 py-3 text-slate-900 flex items-start gap-2.5 ${
+          className={`fixed bottom-24 right-4 z-[1300] w-[calc(100%-2rem)] max-w-sm rounded-2xl bg-white shadow-2xl border px-4 py-3 text-slate-900 flex items-start gap-2.5 ${
             appNotice.type === 'error'
               ? 'border-rose-200'
               : appNotice.type === 'success'
@@ -8450,9 +10214,13 @@ export default function App() {
 
       {/* Live Navigation Banner (for Accepted Applicant / Seeker) */}
       {activeNavigationPost && activeOverlay === null && (
-        <div className="absolute top-24 left-1/2 -translate-x-1/2 z-[1000] w-[calc(100%-2rem)] max-w-md rounded-2xl bg-white/95 backdrop-blur-xl text-slate-900 px-4 py-3 shadow-2xl border border-slate-200 flex items-center gap-3">
+        <div className="absolute top-24 left-1/2 -translate-x-1/2 z-[1000] w-[calc(100%-2rem)] max-w-md rounded-2xl bg-white text-slate-900 px-4 py-3 shadow-2xl border border-slate-200 flex items-center gap-3">
           <div className="w-10 h-10 rounded-full bg-blue-50 border border-blue-200 flex items-center justify-center shrink-0">
-            <Navigation className="w-5 h-5 text-blue-600" />
+            {renderDirectionArrowIcon(
+              routeInfo?.maneuverType,
+              routeInfo?.maneuverModifier,
+              'w-5 h-5 text-blue-600'
+            )}
           </div>
           <div className="min-w-0 flex-1">
             <div className="flex items-center justify-between gap-2">
@@ -8475,7 +10243,7 @@ export default function App() {
 
       {/* Owner Live Tracking Banner (Post Owner watches accepted user on the way) */}
       {activeOwnerTrackingPost && !activeNavigationPost && activeOverlay === null && (
-        <div className="absolute top-24 left-1/2 -translate-x-1/2 z-[1000] w-[calc(100%-2rem)] max-w-md rounded-2xl bg-white/95 backdrop-blur-xl text-slate-900 px-4 py-3 shadow-2xl border border-slate-200 flex items-center gap-3">
+        <div className="absolute top-24 left-1/2 -translate-x-1/2 z-[1000] w-[calc(100%-2rem)] max-w-md rounded-2xl bg-white text-slate-900 px-4 py-3 shadow-2xl border border-slate-200 flex items-center gap-3">
           <div className="relative shrink-0">
             {activeOwnerTrackingPost.assignedUserPhotoUrl &&
             isSafeImageSrc(activeOwnerTrackingPost.assignedUserPhotoUrl) ? (
@@ -8541,29 +10309,58 @@ export default function App() {
       )}
 
       {/* Live Navigation Banner (for Seeker navigating from seeker location to owner destination) */}
-      {activeNavigationService && !activeNavigationPost && activeOverlay === null && (
-        <div className="absolute top-24 left-1/2 -translate-x-1/2 z-[1000] w-[calc(100%-2rem)] max-w-md rounded-2xl bg-white/95 backdrop-blur-xl text-slate-900 px-4 py-3 shadow-2xl border border-slate-200 flex items-center gap-3">
-          <div className="w-10 h-10 rounded-full bg-cyan-50 border border-cyan-200 flex items-center justify-center shrink-0">
-            <Navigation className="w-5 h-5 text-cyan-600" />
-          </div>
-          <div className="min-w-0 flex-1">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[11px] font-bold uppercase tracking-wider text-cyan-700">
-                Navigating to owner destination
-              </span>
-              {serviceNavRouteInfo && (
-                <span className="text-xs font-semibold text-slate-900 shrink-0">
-                  {formatDistance(serviceNavRouteInfo.distanceMeters)} •{' '}
-                  {formatDuration(serviceNavRouteInfo.durationSeconds)}
-                </span>
+      {activeNavigationService && !activeNavigationPost && activeOverlay === null && !isGigNavBarHidden && (
+        <div className="absolute top-24 left-1/2 -translate-x-1/2 z-[1000] w-[calc(100%-2rem)] max-w-md rounded-2xl bg-white text-slate-900 border border-slate-200 shadow-2xl overflow-hidden">
+          <div className="px-3.5 pt-3 pb-2.5 flex items-center gap-3">
+            <div className="w-11 h-11 rounded-xl bg-cyan-50 border border-cyan-200 flex items-center justify-center shrink-0">
+              {renderDirectionArrowIcon(
+                serviceNavRouteInfo?.maneuverType,
+                serviceNavRouteInfo?.maneuverModifier,
+                'w-5 h-5 text-cyan-600'
               )}
             </div>
-            <p className="text-sm font-semibold text-slate-900 truncate">
-              {serviceNavRouteInfo?.nextInstruction || `Head to ${activeNavigationService.hiredByUserName || 'owner'} destination`}
-            </p>
-            <p className="text-xs text-slate-500 truncate">
-              {activeNavigationService.title} • {activeNavigationService.locationName}
-            </p>
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-1.5 text-[11px] font-semibold text-cyan-700">
+                <span className="w-1.5 h-1.5 rounded-full bg-cyan-500 animate-pulse shrink-0" />
+                <span className="truncate">Navigating to gig location</span>
+              </div>
+              <p className="text-sm font-semibold text-slate-900 truncate tracking-tight mt-0.5">
+                {serviceNavRouteInfo?.nextInstruction ||
+                  `Head to ${activeNavigationService.hirerLocationName || `${activeNavigationService.hiredByUserName || 'client'} location`}`}
+              </p>
+            </div>
+            {serviceNavRouteInfo && (
+              <div className="text-right shrink-0 tabular-nums pl-1">
+                <p className="text-sm font-bold text-slate-900 leading-tight">
+                  {formatDuration(serviceNavRouteInfo.durationSeconds)}
+                </p>
+                <p className="text-[11px] font-medium text-slate-500 leading-tight mt-0.5">
+                  {formatDistance(serviceNavRouteInfo.distanceMeters)}
+                </p>
+              </div>
+            )}
+          </div>
+          <div className="px-3.5 py-2 border-t border-slate-200 bg-slate-50 flex items-center justify-between gap-2.5">
+            <div className="flex items-center gap-1.5 min-w-0 text-xs text-slate-600">
+              <MapPin className="w-3.5 h-3.5 text-cyan-600 shrink-0" />
+              <span className="truncate">
+                {activeNavigationService.title} ·{' '}
+                {activeNavigationService.hirerLocationName || activeNavigationService.locationName}
+              </span>
+            </div>
+            <button
+              type="button"
+              title="Hide Navigating to gig location bar"
+              aria-label="Hide Navigating to gig location bar"
+              onClick={() => {
+                triggerClickSound();
+                setIsGigNavBarHidden(true);
+              }}
+              className="px-2.5 py-1 rounded-lg bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 text-[11px] font-medium flex items-center gap-1 shrink-0 cursor-pointer transition-colors"
+            >
+              <EyeOff className="w-3.5 h-3.5" />
+              <span>Hide</span>
+            </button>
           </div>
         </div>
       )}
@@ -8573,68 +10370,142 @@ export default function App() {
         !activeNavigationPost &&
         !activeOwnerTrackingPost &&
         !activeNavigationService &&
-        activeOverlay === null && (
-          <div className="absolute top-24 left-1/2 -translate-x-1/2 z-[1000] w-[calc(100%-2rem)] max-w-md rounded-2xl bg-white/95 backdrop-blur-xl text-slate-900 px-4 py-3 shadow-2xl border border-slate-200 flex items-center gap-3">
-            <div className="relative shrink-0">
-              {activeHirerTrackingService.providerPhotoUrl &&
-              isSafeImageSrc(activeHirerTrackingService.providerPhotoUrl) ? (
-                <img
-                  src={activeHirerTrackingService.providerPhotoUrl}
-                  alt={activeHirerTrackingService.providerName}
-                  referrerPolicy="no-referrer"
-                  className="w-10 h-10 rounded-full object-cover border-2 border-emerald-500"
-                />
-              ) : (
-                <div className="w-10 h-10 rounded-full bg-emerald-50 border-2 border-emerald-500 flex items-center justify-center">
-                  <UserIcon className="w-5 h-5 text-emerald-600" />
-                </div>
-              )}
-              <span className="absolute -bottom-0.5 -right-0.5 w-3 h-3 rounded-full bg-emerald-500 border-2 border-white animate-pulse" />
-            </div>
-            <div className="min-w-0 flex-1">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-700">
-                  Navigating to owner destination
-                </span>
-                {hirerRouteInfo ? (
-                  <span className="text-xs font-semibold text-slate-900 shrink-0">
-                    {formatDistance(hirerRouteInfo.distanceMeters)} •{' '}
-                    {formatDuration(hirerRouteInfo.durationSeconds)}
-                  </span>
-                ) : null}
+        activeOverlay === null &&
+        !isGigNavBarHidden && (
+          <div className="absolute top-24 left-1/2 -translate-x-1/2 z-[1000] w-[calc(100%-2rem)] max-w-md rounded-2xl bg-white text-slate-900 border border-slate-200 shadow-2xl overflow-hidden">
+            {/* Top Telemetry & Identity Row */}
+            <div className="px-3.5 pt-3 pb-2.5 flex items-center gap-3">
+              <div className="relative shrink-0">
+                {activeHirerTrackingService.providerPhotoUrl &&
+                isSafeImageSrc(activeHirerTrackingService.providerPhotoUrl) ? (
+                  <img
+                    src={activeHirerTrackingService.providerPhotoUrl}
+                    alt={activeHirerTrackingService.providerName}
+                    referrerPolicy="no-referrer"
+                    className="w-11 h-11 rounded-full object-cover ring-2 ring-emerald-500 shadow-sm"
+                  />
+                ) : (
+                  <div className="w-11 h-11 rounded-full bg-emerald-50 ring-2 ring-emerald-500 flex items-center justify-center">
+                    <UserIcon className="w-5 h-5 text-emerald-600" />
+                  </div>
+                )}
+                <span className="absolute -bottom-0.5 -right-0.5 w-3 h-3 rounded-full bg-emerald-500 border-2 border-white animate-pulse" />
               </div>
-              <p className="text-sm font-semibold text-slate-900 truncate">
-                {activeHirerTrackingService.providerName} • {hirerRouteInfo?.nextInstruction || 'En route to owner destination'}
-              </p>
-              <p className="text-xs text-slate-500 truncate">
-                {activeHirerTrackingService.title} • {activeHirerTrackingService.locationName}
-              </p>
+
+              <div className="min-w-0 flex-1">
+                <p className="text-[11px] font-semibold text-emerald-700 truncate">
+                  Seeker navigating to gig location
+                </p>
+                <p className="text-sm font-semibold text-slate-900 truncate tracking-tight mt-0.5">
+                  {activeHirerTrackingService.providerName} · {activeHirerTrackingService.title}
+                </p>
+              </div>
+
+              {hirerRouteInfo ? (
+                <div className="text-right shrink-0 tabular-nums pl-1">
+                  <p className="text-sm font-bold text-slate-900 leading-tight">
+                    {formatDuration(hirerRouteInfo.durationSeconds)}
+                  </p>
+                  <p className="text-[11px] font-medium text-slate-500 leading-tight mt-0.5">
+                    {formatDistance(hirerRouteInfo.distanceMeters)}
+                  </p>
+                </div>
+              ) : null}
             </div>
-            <button
-              type="button"
-              onClick={() => {
-                triggerClickSound();
-                lastFittedHirerServiceKeyRef.current = null;
-                setNavRecenterTick((n) => n + 1);
-                const map = mapInstanceRef.current;
-                if (!map) return;
-                const destLat = activeHirerTrackingService.hirerLat ?? activeHirerTrackingService.lat;
-                const destLng = activeHirerTrackingService.hirerLng ?? activeHirerTrackingService.lng;
-                const provLat =
-                  activeHirerTrackingService.providerLat ?? activeHirerTrackingService.lat;
-                const provLng =
-                  activeHirerTrackingService.providerLng ?? activeHirerTrackingService.lng;
-                const bounds = L.latLngBounds([
-                  [provLat, provLng],
-                  [destLat, destLng],
-                ]);
-                map.fitBounds(bounds, { padding: [95, 70], maxZoom: 16 });
-              }}
-              className="px-2.5 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-[11px] font-semibold text-emerald-700 shrink-0 cursor-pointer"
-            >
-              Locate
-            </button>
+
+            {/* Route Maneuver & Destination Strip */}
+            <div className="px-3.5 py-2 border-t border-slate-200 bg-slate-50 flex items-center gap-2.5">
+              <div className="w-8 h-8 rounded-lg bg-emerald-50 border border-emerald-200 flex items-center justify-center shrink-0">
+                {renderDirectionArrowIcon(
+                  hirerRouteInfo?.maneuverType,
+                  hirerRouteInfo?.maneuverModifier,
+                  'w-4 h-4 text-emerald-600'
+                )}
+              </div>
+              <div className="min-w-0 flex-1">
+                <p className="text-xs font-medium text-slate-900 truncate">
+                  {hirerRouteInfo?.nextInstruction || 'En route to gig location'}
+                </p>
+                <p className="text-[11px] text-slate-500 truncate">
+                  {activeHirerTrackingService.hirerLocationName || activeHirerTrackingService.locationName}
+                </p>
+              </div>
+            </div>
+
+            {/* Action Rail */}
+            <div className="px-3.5 py-2 border-t border-slate-200 bg-white grid grid-cols-3 gap-1.5">
+              <button
+                type="button"
+                onClick={() => handleOpenSetDestModal(activeHirerTrackingService)}
+                className="h-8 rounded-xl bg-slate-100 hover:bg-slate-200 border border-slate-200 text-slate-800 text-xs font-medium flex items-center justify-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap"
+              >
+                <MapPin className="w-3.5 h-3.5 text-cyan-600 shrink-0" />
+                <span>Set Dest</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  triggerClickSound();
+                  lastFittedHirerServiceKeyRef.current = null;
+                  setNavRecenterTick((n) => n + 1);
+                  const map = mapInstanceRef.current;
+                  if (!map) return;
+                  const destLat = activeHirerTrackingService.hirerLat ?? activeHirerTrackingService.lat;
+                  const destLng = activeHirerTrackingService.hirerLng ?? activeHirerTrackingService.lng;
+                  const provLat =
+                    activeHirerTrackingService.providerLat ?? activeHirerTrackingService.lat;
+                  const provLng =
+                    activeHirerTrackingService.providerLng ?? activeHirerTrackingService.lng;
+                  const bounds = L.latLngBounds([
+                    [provLat, provLng],
+                    [destLat, destLng],
+                  ]);
+                  map.fitBounds(bounds, { padding: [95, 70], maxZoom: 16 });
+                }}
+                className="h-8 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition-colors shadow-sm whitespace-nowrap"
+              >
+                <Navigation className="w-3.5 h-3.5 shrink-0" />
+                <span>Locate</span>
+              </button>
+              <button
+                type="button"
+                title="Hide Navigating to gig location bar"
+                aria-label="Hide Navigating to gig location bar"
+                onClick={() => {
+                  triggerClickSound();
+                  setIsGigNavBarHidden(true);
+                }}
+                className="h-8 rounded-xl bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 text-xs font-medium flex items-center justify-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap"
+              >
+                <EyeOff className="w-3.5 h-3.5 shrink-0" />
+                <span>Hide</span>
+              </button>
+            </div>
           </div>
+        )}
+
+      {/* Restore Hidden Navigating to Gig Location Bar Bubble */}
+      {isGigNavBarHidden &&
+        (activeNavigationService || activeHirerTrackingService) &&
+        !activeNavigationPost &&
+        !activeOwnerTrackingPost &&
+        !pickingFor &&
+        !pickingGigDestForActiveService &&
+        !setDestModalService &&
+        activeOverlay === null && (
+          <button
+            type="button"
+            onClick={() => {
+              triggerClickSound();
+              setIsGigNavBarHidden(false);
+            }}
+            title="Show Navigating to gig location bar"
+            aria-label="Show Navigating to gig location bar"
+            className="absolute top-24 right-4 sm:right-5 z-[1000] w-9 h-9 rounded-full bg-white hover:bg-slate-50 text-cyan-600 shadow-lg border border-slate-200 flex items-center justify-center transition-all active:scale-95 cursor-pointer"
+          >
+            <Navigation className="w-4 h-4" />
+            <span className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-emerald-500 border border-white animate-pulse" />
+          </button>
         )}
 
       {/* Active Item Viewing / Pickup Directions Banner */}
@@ -8644,9 +10515,13 @@ export default function App() {
         !activeNavigationService &&
         !activeHirerTrackingService &&
         activeOverlay === null && (
-        <div className="absolute top-24 left-1/2 -translate-x-1/2 z-[1000] w-[calc(100%-2rem)] max-w-md rounded-2xl bg-white/95 backdrop-blur-xl text-slate-900 px-4 py-3 shadow-2xl border border-slate-200 flex items-center gap-3">
+        <div className="absolute top-24 left-1/2 -translate-x-1/2 z-[1000] w-[calc(100%-2rem)] max-w-md rounded-2xl bg-white text-slate-900 px-4 py-3 shadow-2xl border border-slate-200 flex items-center gap-3">
           <div className="w-10 h-10 rounded-full bg-emerald-50 border border-emerald-200 flex items-center justify-center shrink-0">
-            <Navigation className="w-5 h-5 text-emerald-600" />
+            {renderDirectionArrowIcon(
+              itemRouteInfo?.maneuverType,
+              itemRouteInfo?.maneuverModifier,
+              'w-5 h-5 text-emerald-600'
+            )}
           </div>
           <div className="min-w-0 flex-1">
             <div className="flex items-center justify-between gap-2">
@@ -8685,9 +10560,13 @@ export default function App() {
         !activeNavigationService &&
         !activeHirerTrackingService &&
         activeOverlay === null && (
-          <div className="absolute top-24 left-1/2 -translate-x-1/2 z-[1000] w-[calc(100%-2rem)] max-w-md rounded-2xl bg-white/95 backdrop-blur-xl text-slate-900 px-4 py-3 shadow-2xl border border-slate-200 flex items-center gap-3">
+          <div className="absolute top-24 left-1/2 -translate-x-1/2 z-[1000] w-[calc(100%-2rem)] max-w-md rounded-2xl bg-white text-slate-900 px-4 py-3 shadow-2xl border border-slate-200 flex items-center gap-3">
             <div className="w-10 h-10 rounded-full bg-cyan-50 border border-cyan-200 flex items-center justify-center shrink-0">
-              <Navigation className="w-5 h-5 text-cyan-600" />
+              {renderDirectionArrowIcon(
+                seekerPostNavInfo?.maneuverType,
+                seekerPostNavInfo?.maneuverModifier,
+                'w-5 h-5 text-cyan-600'
+              )}
             </div>
             <div className="min-w-0 flex-1">
               <div className="flex items-center justify-between gap-2">
@@ -8764,7 +10643,7 @@ export default function App() {
         !activeItemRoute &&
         !activeSeekerPostNav &&
         activeOverlay === null && (
-        <div className="absolute top-24 left-1/2 -translate-x-1/2 z-[1000] w-[calc(100%-2rem)] max-w-sm rounded-2xl bg-white/95 backdrop-blur-xl text-slate-900 px-4 py-3 shadow-2xl border border-slate-200 flex items-center gap-3">
+        <div className="absolute top-24 left-1/2 -translate-x-1/2 z-[1000] w-[calc(100%-2rem)] max-w-sm rounded-2xl bg-white text-slate-900 px-4 py-3 shadow-2xl border border-slate-200 flex items-center gap-3">
           <Loader2 className="w-6 h-6 text-blue-600 animate-spin shrink-0" />
           <div className="min-w-0 flex-1">
             <p className="text-xs font-semibold text-slate-900">Waiting for post owner to accept...</p>
@@ -8786,7 +10665,7 @@ export default function App() {
         !activeItemRoute &&
         !activeSeekerPostNav &&
         activeOverlay === null && (
-        <div className="absolute top-24 left-1/2 -translate-x-1/2 z-[1000] w-[calc(100%-2rem)] max-w-sm rounded-2xl bg-white/95 backdrop-blur-xl text-slate-900 px-4 py-3 shadow-2xl border border-slate-200 flex items-center gap-3">
+        <div className="absolute top-24 left-1/2 -translate-x-1/2 z-[1000] w-[calc(100%-2rem)] max-w-sm rounded-2xl bg-white text-slate-900 px-4 py-3 shadow-2xl border border-slate-200 flex items-center gap-3">
           <Loader2 className="w-6 h-6 text-cyan-600 animate-spin shrink-0" />
           <div className="min-w-0 flex-1">
             <p className="text-xs font-semibold text-slate-900">Waiting for seeker to accept...</p>
@@ -8794,19 +10673,32 @@ export default function App() {
               {pendingServiceHireRequest.serviceTitle} • Live tracking starts once accepted.
             </p>
           </div>
+          <button
+            type="button"
+            onClick={() => handleOpenCancelGigModal('hirer', null, pendingServiceHireRequest)}
+            className="px-2.5 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-[11px] font-semibold text-rose-700 shrink-0 cursor-pointer"
+          >
+            Cancel
+          </button>
         </div>
       )}
 
       {/* Pick-on-map banner */}
       {pickingFor && (
-        <div className="absolute top-24 left-1/2 -translate-x-1/2 z-[1000] bg-white/95 backdrop-blur-xl text-slate-900 border border-slate-200 px-4 py-2 rounded-full shadow-2xl text-xs font-semibold flex items-center gap-2">
+        <div className="absolute top-24 left-1/2 -translate-x-1/2 z-[1000] bg-white text-slate-900 border border-slate-200 px-4 py-2 rounded-full shadow-2xl text-xs font-semibold flex items-center gap-2">
           <Crosshair className="w-4 h-4 text-blue-600" />
-          <span>Tap the exact location on the map</span>
+          <span>
+            {pickingFor === 'hire'
+              ? 'Tap the gig destination location on the map'
+              : 'Tap the exact location on the map'}
+          </span>
           <button
             onClick={() => {
               if (pickingFor === 'service') {
                 setShowSeekersFullScreen(true);
                 setShowOfferServiceModal(true);
+              } else if (pickingFor === 'hire') {
+                // Keep hireTargetService open so the modal reappears
               } else {
                 setActiveOverlay(pickingFor);
               }
@@ -8819,9 +10711,28 @@ export default function App() {
         </div>
       )}
 
+      {/* Pick Gig Destination on map banner for Active Hired Service */}
+      {pickingGigDestForActiveService && !pickingFor && (
+        <div className="absolute top-24 left-1/2 -translate-x-1/2 z-[1000] bg-white text-slate-900 border border-emerald-200 px-4 py-2.5 rounded-full shadow-2xl text-xs font-semibold flex items-center gap-2 max-w-[calc(100%-2rem)]">
+          <Crosshair className="w-4 h-4 text-emerald-600 shrink-0" />
+          <span className="truncate">Tap the gig destination on the map for your seeker</span>
+          <button
+            type="button"
+            aria-label="Cancel setting gig destination"
+            onClick={() => {
+              triggerClickSound();
+              setPickingGigDestForActiveService(null);
+            }}
+            className="ml-1 hover:bg-slate-100 text-slate-500 rounded-full p-0.5 cursor-pointer shrink-0"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
       {/* Pick Owner Destination on map banner for Seeker Post navigation */}
-      {pickingOwnerDestForService && !pickingFor && (
-        <div className="absolute top-24 left-1/2 -translate-x-1/2 z-[1000] bg-white/95 backdrop-blur-xl text-slate-900 border border-slate-200 px-4 py-2.5 rounded-full shadow-2xl text-xs font-semibold flex items-center gap-2 max-w-[calc(100%-2rem)]">
+      {pickingOwnerDestForService && !pickingFor && !pickingGigDestForActiveService && (
+        <div className="absolute top-24 left-1/2 -translate-x-1/2 z-[1000] bg-white text-slate-900 border border-slate-200 px-4 py-2.5 rounded-full shadow-2xl text-xs font-semibold flex items-center gap-2 max-w-[calc(100%-2rem)]">
           <Crosshair className="w-4 h-4 text-cyan-600 shrink-0" />
           <span className="truncate">Tap Owner Destination on map to start navigation</span>
           <button
@@ -8838,6 +10749,69 @@ export default function App() {
         </div>
       )}
 
+      {/* Restore Hidden Seeker Hired / Active Hire / Emergency Numbers Chips */}
+      {!selectedPost &&
+        !selectedListing &&
+        !selectedService &&
+        activeOverlay === null &&
+        ((isSeekerHiredBarHidden && hirerInProgressServices.length > 0) ||
+          (isActiveHireBarHidden && Boolean(activeNavigationService)) ||
+          (Boolean(emergencyPopup) && isEmergencyPopupHidden)) &&
+        !(
+          pendingIncomingApps.length > 0 ||
+          ownerInProgressPosts.length > 0 ||
+          pendingIncomingHireRequests.length > 0 ||
+          (!isSeekerHiredBarHidden && hirerInProgressServices.length > 0) ||
+          (!isActiveHireBarHidden && Boolean(activeNavigationService)) ||
+          pendingIncomingViewings.length > 0 ||
+          confirmedIncomingViewings.length > 0 ||
+          pendingIncomingBuyRequests.length > 0 ||
+          myPendingBuyRequests.length > 0 ||
+          myConfirmedViewings.length > 0
+        ) && (
+          <div className="absolute bottom-8 left-6 z-[1000] flex flex-wrap items-center gap-2 max-w-[calc(100%-6.5rem)]">
+            {isSeekerHiredBarHidden && hirerInProgressServices.length > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  triggerClickSound();
+                  setIsSeekerHiredBarHidden(false);
+                }}
+                className="px-3.5 py-2 rounded-full bg-white hover:bg-slate-50 border border-cyan-200 shadow-xl text-slate-900 text-xs font-semibold flex items-center gap-2 cursor-pointer transition-all active:scale-95"
+              >
+                <Eye className="w-3.5 h-3.5 text-cyan-600" />
+                <span>Seeker Hired ({hirerInProgressServices.length})</span>
+              </button>
+            )}
+            {isActiveHireBarHidden && activeNavigationService && (
+              <button
+                type="button"
+                onClick={() => {
+                  triggerClickSound();
+                  setIsActiveHireBarHidden(false);
+                }}
+                className="px-3.5 py-2 rounded-full bg-white hover:bg-slate-50 border border-cyan-200 shadow-xl text-slate-900 text-xs font-semibold flex items-center gap-2 cursor-pointer transition-all active:scale-95"
+              >
+                <Eye className="w-3.5 h-3.5 text-cyan-600" />
+                <span>Active Hire</span>
+              </button>
+            )}
+            {emergencyPopup && isEmergencyPopupHidden && (
+              <button
+                type="button"
+                onClick={() => {
+                  triggerClickSound();
+                  setIsEmergencyPopupHidden(false);
+                }}
+                className="px-3.5 py-2 rounded-full bg-white hover:bg-slate-50 border border-rose-200 shadow-xl text-rose-700 text-xs font-semibold flex items-center gap-2 cursor-pointer transition-all active:scale-95"
+              >
+                <ShieldAlert className="w-3.5 h-3.5 text-rose-600" />
+                <span>Emergency Numbers</span>
+              </button>
+            )}
+          </div>
+        )}
+
       {/* Post Owner, Seeker Hire & Item Marketplace Live Action Card */}
       {!selectedPost &&
         !selectedListing &&
@@ -8846,14 +10820,74 @@ export default function App() {
         (pendingIncomingApps.length > 0 ||
           ownerInProgressPosts.length > 0 ||
           pendingIncomingHireRequests.length > 0 ||
-          hirerInProgressServices.length > 0 ||
-          Boolean(activeNavigationService) ||
+          (!isSeekerHiredBarHidden && hirerInProgressServices.length > 0) ||
+          (!isActiveHireBarHidden && Boolean(activeNavigationService)) ||
           pendingIncomingViewings.length > 0 ||
           confirmedIncomingViewings.length > 0 ||
           pendingIncomingBuyRequests.length > 0 ||
           myPendingBuyRequests.length > 0 ||
-          myConfirmedViewings.length > 0) && (
-          <div className="absolute bottom-8 left-6 z-[1000] w-[calc(100%-6.5rem)] max-w-sm rounded-3xl bg-white/95 backdrop-blur-xl border border-slate-200 shadow-2xl p-4 text-slate-900 space-y-3 max-h-72 overflow-y-auto">
+          myConfirmedViewings.length > 0) && (() => {
+          const hasOnlySeekerHiredBoard =
+            !isSeekerHiredBarHidden &&
+            hirerInProgressServices.length > 0 &&
+            ownerInProgressPosts.length === 0 &&
+            pendingIncomingApps.length === 0 &&
+            pendingIncomingHireRequests.length === 0 &&
+            (!activeNavigationService || isActiveHireBarHidden) &&
+            pendingIncomingViewings.length === 0 &&
+            confirmedIncomingViewings.length === 0 &&
+            pendingIncomingBuyRequests.length === 0 &&
+            myPendingBuyRequests.length === 0 &&
+            myConfirmedViewings.length === 0 &&
+            !(emergencyPopup && isEmergencyPopupHidden);
+          return (
+          <div
+            className={`absolute bottom-4 left-4 z-[1000] w-72 max-w-[calc(100%-2rem)] space-y-2 max-h-56 overflow-y-auto text-xs ${
+              hasOnlySeekerHiredBoard
+                ? 'bg-transparent p-0 border-0 shadow-none'
+                : 'rounded-2xl bg-white border border-slate-200 shadow-xl p-3 text-slate-900'
+            }`}
+          >
+            {isSeekerHiredBarHidden && hirerInProgressServices.length > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  triggerClickSound();
+                  setIsSeekerHiredBarHidden(false);
+                }}
+                className="w-full py-1.5 px-3 rounded-xl bg-cyan-50 hover:bg-cyan-100 border border-cyan-200 text-cyan-800 text-[11px] font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+              >
+                <Eye className="w-3.5 h-3.5" />
+                <span>Show Seeker Hired ({hirerInProgressServices.length})</span>
+              </button>
+            )}
+            {isActiveHireBarHidden && activeNavigationService && (
+              <button
+                type="button"
+                onClick={() => {
+                  triggerClickSound();
+                  setIsActiveHireBarHidden(false);
+                }}
+                className="w-full py-1.5 px-3 rounded-xl bg-cyan-50 hover:bg-cyan-100 border border-cyan-200 text-cyan-800 text-[11px] font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+              >
+                <Eye className="w-3.5 h-3.5" />
+                <span>Show Active Hire</span>
+              </button>
+            )}
+            {emergencyPopup && isEmergencyPopupHidden && (
+              <button
+                type="button"
+                onClick={() => {
+                  triggerClickSound();
+                  setIsEmergencyPopupHidden(false);
+                }}
+                className="w-full py-1.5 px-3 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-800 text-[11px] font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+              >
+                <ShieldAlert className="w-3.5 h-3.5 text-rose-600" />
+                <span>Show Emergency Numbers</span>
+              </button>
+            )}
+
             {ownerInProgressPosts.map((post) => (
               <div
                 key={post.id}
@@ -8910,43 +10944,131 @@ export default function App() {
               </div>
             ))}
 
-            {hirerInProgressServices.map((srv) => (
+            {!isSeekerHiredBarHidden &&
+              hirerInProgressServices.map((srv) => (
               <div
                 key={`hirer-srv-${srv.id}`}
-                className="p-3 rounded-2xl bg-slate-50 border border-cyan-200 space-y-2"
+                className="rounded-2xl bg-white text-slate-900 border border-slate-200 shadow-2xl overflow-hidden"
               >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-cyan-600 text-white">
-                    Seeker Hired
-                  </span>
-                  <span className="text-xs text-emerald-700 font-semibold">{srv.rate}</span>
+                {/* Top Status & Rate Header */}
+                <div className="px-4 pt-3 pb-2 flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 text-[11px] font-semibold text-cyan-700">
+                    <span className="w-1.5 h-1.5 rounded-full bg-cyan-500 animate-pulse shrink-0" />
+                    <span>Seeker Hired</span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className="text-sm font-bold text-emerald-700 tabular-nums">
+                      {srv.rate}
+                    </span>
+                    <button
+                      type="button"
+                      title="Hide Seeker Hired bar"
+                      aria-label="Hide Seeker Hired bar"
+                      onClick={() => {
+                        triggerClickSound();
+                        setIsSeekerHiredBarHidden(true);
+                      }}
+                      className="px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 border border-slate-200 text-slate-600 hover:text-slate-900 text-[11px] font-medium flex items-center gap-1 cursor-pointer transition-colors"
+                    >
+                      <EyeOff className="w-3 h-3" />
+                      <span>Hide</span>
+                    </button>
+                  </div>
                 </div>
-                <p className="text-xs font-medium text-slate-900 line-clamp-2">{srv.title}</p>
-                <p className="text-[11px] text-slate-600">
-                  Seeker: <span className="font-semibold text-slate-900">{srv.providerName}</span>
-                </p>
-                <div className="flex gap-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      triggerClickSound();
-                      setHirerTrackingServiceId(srv.id);
-                      lastFittedHirerServiceKeyRef.current = null;
-                      const map = mapInstanceRef.current;
-                      if (!map) return;
-                      const destLat = srv.hirerLat ?? srv.lat;
-                      const destLng = srv.hirerLng ?? srv.lng;
-                      const bounds = L.latLngBounds([
-                        [srv.lat, srv.lng],
-                        [destLat, destLng],
-                      ]);
-                      map.fitBounds(bounds, { padding: [95, 70], maxZoom: 16 });
-                    }}
-                    className="px-3 py-2 rounded-xl bg-white hover:bg-slate-100 border border-slate-200 text-slate-800 text-xs font-medium flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
-                  >
-                    <Navigation className="w-3.5 h-3.5 text-emerald-600" />
-                    <span>Track</span>
-                  </button>
+
+                {/* Seeker Identity & Chat Row */}
+                <div className="px-4 pb-3 flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    {srv.providerPhotoUrl && isSafeImageSrc(srv.providerPhotoUrl) ? (
+                      <img
+                        src={srv.providerPhotoUrl}
+                        alt={srv.providerName}
+                        referrerPolicy="no-referrer"
+                        className="w-10 h-10 rounded-full object-cover ring-2 ring-cyan-500/45 shrink-0"
+                      />
+                    ) : (
+                      <div className="w-10 h-10 rounded-full bg-cyan-50 ring-2 ring-cyan-500/45 flex items-center justify-center shrink-0">
+                        <UserIcon className="w-5 h-5 text-cyan-600" />
+                      </div>
+                    )}
+                    <div className="min-w-0">
+                      <p className="text-sm font-semibold text-slate-900 truncate tracking-tight">
+                        {srv.title}
+                      </p>
+                      <p className="text-xs text-slate-600 truncate flex items-center gap-1.5">
+                        <span className="truncate">{srv.providerName}</span>
+                        {srv.ratingCount && srv.ratingCount > 0 && srv.rating ? (
+                          <span className="text-amber-600 font-medium shrink-0 tabular-nums">
+                            · ★ {srv.rating.toFixed(1)}
+                          </span>
+                        ) : null}
+                      </p>
+                    </div>
+                  </div>
+                  {currentUser && (
+                    <button
+                      type="button"
+                      title={`Chat with ${srv.providerName}`}
+                      aria-label={`Chat with ${srv.providerName}`}
+                      onClick={() => openServiceChat(`${srv.id}_${currentUser.uid}`)}
+                      className="h-8 px-3 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold flex items-center gap-1.5 shrink-0 cursor-pointer transition-colors shadow-xs"
+                    >
+                      <MessageCircle className="w-3.5 h-3.5" />
+                      <span>Chat</span>
+                    </button>
+                  )}
+                </div>
+
+                {/* Gig Destination Hairline Row */}
+                {srv.hirerLocationName && (
+                  <div className="px-4 py-2 border-t border-slate-200 bg-slate-50 flex items-center gap-2 text-xs text-slate-600">
+                    <MapPin className="w-3.5 h-3.5 text-cyan-600 shrink-0" />
+                    <span className="truncate">{srv.hirerLocationName}</span>
+                  </div>
+                )}
+
+                {/* Action Console */}
+                <div className="px-4 py-3 border-t border-slate-200 bg-white space-y-2">
+                  <div className="grid grid-cols-3 gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => handleOpenSetDestModal(srv)}
+                      title="Type or choose gig destination"
+                      className="h-9 rounded-xl bg-slate-100 hover:bg-slate-200 border border-slate-200 text-slate-800 text-xs font-medium flex items-center justify-center gap-1 cursor-pointer transition-colors whitespace-nowrap"
+                    >
+                      <MapPin className="w-3.5 h-3.5 text-cyan-600 shrink-0" />
+                      <span>Set Dest</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        triggerClickSound();
+                        setHirerTrackingServiceId(srv.id);
+                        lastFittedHirerServiceKeyRef.current = null;
+                        const map = mapInstanceRef.current;
+                        if (!map) return;
+                        const destLat = srv.hirerLat ?? srv.lat;
+                        const destLng = srv.hirerLng ?? srv.lng;
+                        const bounds = L.latLngBounds([
+                          [srv.lat, srv.lng],
+                          [destLat, destLng],
+                        ]);
+                        map.fitBounds(bounds, { padding: [95, 70], maxZoom: 16 });
+                      }}
+                      className="h-9 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-700 text-xs font-semibold flex items-center justify-center gap-1 cursor-pointer transition-colors whitespace-nowrap"
+                    >
+                      <Navigation className="w-3.5 h-3.5 shrink-0" />
+                      <span>Track</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleOpenCancelGigModal('hirer', srv, null)}
+                      className="h-9 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-xs font-semibold flex items-center justify-center gap-1 cursor-pointer transition-colors whitespace-nowrap"
+                    >
+                      <X className="w-3.5 h-3.5 shrink-0" />
+                      <span>Cancel Gig</span>
+                    </button>
+                  </div>
                   <button
                     type="button"
                     onClick={() => {
@@ -8957,16 +11079,29 @@ export default function App() {
                       setRatingStars(5);
                       setRatingComment('');
                     }}
-                    className="flex-1 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+                    className="w-full h-10 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center justify-center gap-1.5 shadow-sm cursor-pointer transition-all active:scale-[0.99]"
                   >
                     <CheckCircle2 className="w-4 h-4" />
-                    <span>Service Completed</span>
+                    <span>Gig Completed</span>
                   </button>
                 </div>
               </div>
             ))}
 
-            {activeNavigationService && (
+            {!isActiveHireBarHidden && activeNavigationService && (() => {
+              const activeHireReq = incomingServiceHireRequests.find(
+                (r) =>
+                  r.serviceId === activeNavigationService.id &&
+                  (r.status === 'accepted' || r.hirerId === activeNavigationService.hiredByUserId)
+              );
+              const activeHireReqId =
+                activeHireReq?.id ||
+                (activeNavigationService.hiredByUserId
+                  ? `${activeNavigationService.id}_${activeNavigationService.hiredByUserId}`
+                  : '');
+              const telNumber = normalizePhoneForTel(activeHireReq?.hirerPhone);
+              const waNumber = normalizePhoneForWhatsApp(activeHireReq?.hirerPhone);
+              return (
               <div
                 key={`nav-srv-${activeNavigationService.id}`}
                 className="p-3 rounded-2xl bg-slate-50 border border-cyan-200 space-y-2"
@@ -8975,20 +11110,106 @@ export default function App() {
                   <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-cyan-600 text-white">
                     Active Hire
                   </span>
-                  <span className="text-xs text-emerald-700 font-semibold">
-                    {activeNavigationService.rate}
-                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-xs text-emerald-700 font-semibold">
+                      {activeNavigationService.rate}
+                    </span>
+                    <button
+                      type="button"
+                      title="Hide Active Hire board"
+                      aria-label="Hide Active Hire board"
+                      onClick={() => {
+                        triggerClickSound();
+                        setIsActiveHireBarHidden(true);
+                      }}
+                      className="px-2 py-0.5 rounded-lg bg-white hover:bg-slate-100 border border-slate-200 text-[10px] font-semibold text-slate-600 flex items-center gap-1 cursor-pointer"
+                    >
+                      <EyeOff className="w-3 h-3" />
+                      <span>Hide</span>
+                    </button>
+                  </div>
                 </div>
                 <p className="text-xs font-medium text-slate-900 line-clamp-1">
                   {activeNavigationService.title}
                 </p>
-                <p className="text-[11px] text-slate-600">
-                  Hired by:{' '}
-                  <span className="font-semibold text-slate-900">
-                    {activeNavigationService.hiredByUserName || 'Client'}
-                  </span>
-                </p>
-                <div className="flex gap-2">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    {activeNavigationService.hiredByUserPhotoUrl &&
+                    isSafeImageSrc(activeNavigationService.hiredByUserPhotoUrl) ? (
+                      <img
+                        src={activeNavigationService.hiredByUserPhotoUrl}
+                        alt={activeNavigationService.hiredByUserName || 'Client'}
+                        referrerPolicy="no-referrer"
+                        className="w-5 h-5 rounded-full object-cover border border-slate-200 shrink-0"
+                      />
+                    ) : (
+                      <div className="w-5 h-5 rounded-full bg-cyan-600 flex items-center justify-center shrink-0">
+                        <UserIcon className="w-3 h-3 text-white" />
+                      </div>
+                    )}
+                    <p className="text-[11px] text-slate-600 truncate">
+                      Hired by:{' '}
+                      <span className="font-semibold text-slate-900">
+                        {activeNavigationService.hiredByUserName || 'Client'}
+                      </span>
+                    </p>
+                  </div>
+                  {activeHireReqId && (
+                    <button
+                      type="button"
+                      title={`Chat with ${activeNavigationService.hiredByUserName || 'Client'}`}
+                      aria-label={`Chat with ${activeNavigationService.hiredByUserName || 'Client'}`}
+                      onClick={() => openServiceChat(activeHireReqId)}
+                      className="px-2.5 py-1 rounded-full bg-sky-600 hover:bg-sky-700 text-white text-[10px] font-semibold flex items-center gap-1 shrink-0 cursor-pointer shadow-sm transition-colors"
+                    >
+                      <MessageCircle className="w-3 h-3" />
+                      <span>Chat</span>
+                    </button>
+                  )}
+                </div>
+                {activeNavigationService.hirerLocationName && (
+                  <p className="text-[11px] text-cyan-700 truncate flex items-center gap-1">
+                    <MapPin className="w-3 h-3 shrink-0" />
+                    <span>Gig at: {activeNavigationService.hirerLocationName}</span>
+                  </p>
+                )}
+                {(waNumber || telNumber || activeHireReqId) && (
+                  <div className="flex items-center gap-1.5">
+                    {activeHireReqId && (
+                      <button
+                        type="button"
+                        onClick={() => openServiceChat(activeHireReqId)}
+                        className="flex-1 py-1.5 px-2.5 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-[11px] font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+                      >
+                        <MessageCircle className="w-3.5 h-3.5" />
+                        <span>In-App Chat</span>
+                      </button>
+                    )}
+                    {waNumber && (
+                      <a
+                        href={`https://wa.me/${waNumber}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        onClick={() => triggerClickSound()}
+                        className="flex-1 py-1.5 px-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold flex items-center justify-center gap-1.5 transition-colors"
+                      >
+                        <MessageCircle className="w-3.5 h-3.5" />
+                        <span>WhatsApp</span>
+                      </a>
+                    )}
+                    {telNumber && (
+                      <a
+                        href={`tel:${telNumber}`}
+                        onClick={() => triggerClickSound()}
+                        className="flex-1 py-1.5 px-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-semibold flex items-center justify-center gap-1.5 transition-colors"
+                      >
+                        <Phone className="w-3.5 h-3.5" />
+                        <span>Call Client</span>
+                      </a>
+                    )}
+                  </div>
+                )}
+                <div className="flex items-center gap-2">
                   <button
                     type="button"
                     onClick={() => {
@@ -9011,23 +11232,21 @@ export default function App() {
                   </button>
                   <button
                     type="button"
-                    onClick={() => {
-                      triggerClickSound();
-                      void handleCompleteServiceAsSeeker(activeNavigationService);
-                    }}
-                    disabled={processingServiceId === activeNavigationService.id}
-                    className="flex-1 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+                    onClick={() =>
+                      handleOpenCancelGigModal('seeker', activeNavigationService, activeHireReq ?? null)
+                    }
+                    className="flex-1 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
                   >
-                    {processingServiceId === activeNavigationService.id ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    ) : (
-                      <CheckCircle2 className="w-3.5 h-3.5" />
-                    )}
-                    <span>Gig Completed</span>
+                    <X className="w-3.5 h-3.5" />
+                    <span>Cancel Gig</span>
                   </button>
                 </div>
+                <div className="py-1.5 px-2.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-[10px] font-medium text-center leading-tight">
+                  Waiting for {activeNavigationService.hiredByUserName || 'client'} to click Gig Completed
+                </div>
               </div>
-            )}
+              );
+            })()}
 
             {pendingIncomingHireRequests.map((req) => (
               <div
@@ -9040,24 +11259,41 @@ export default function App() {
                   </span>
                   <span className="text-xs text-emerald-700 font-semibold">{req.rate}</span>
                 </div>
-                <div className="flex items-center gap-2">
-                  {req.hirerPhotoUrl && isSafeImageSrc(req.hirerPhotoUrl) ? (
-                    <img
-                      src={req.hirerPhotoUrl}
-                      alt={req.hirerName}
-                      referrerPolicy="no-referrer"
-                      className="w-6 h-6 rounded-full object-cover border border-slate-200 shrink-0"
-                    />
-                  ) : (
-                    <div className="w-6 h-6 rounded-full bg-cyan-600 flex items-center justify-center shrink-0">
-                      <UserIcon className="w-3 h-3 text-white" />
-                    </div>
-                  )}
-                  <p className="text-xs text-slate-800">
-                    <span className="font-semibold text-slate-900">{req.hirerName}</span> wants to hire{' '}
-                    <span className="font-semibold text-slate-900">{req.serviceTitle}</span>
-                  </p>
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    {req.hirerPhotoUrl && isSafeImageSrc(req.hirerPhotoUrl) ? (
+                      <img
+                        src={req.hirerPhotoUrl}
+                        alt={req.hirerName}
+                        referrerPolicy="no-referrer"
+                        className="w-6 h-6 rounded-full object-cover border border-slate-200 shrink-0"
+                      />
+                    ) : (
+                      <div className="w-6 h-6 rounded-full bg-cyan-600 flex items-center justify-center shrink-0">
+                        <UserIcon className="w-3 h-3 text-white" />
+                      </div>
+                    )}
+                    <p className="text-xs text-slate-800 min-w-0">
+                      <span className="font-semibold text-slate-900">{req.hirerName}</span> wants to hire{' '}
+                      <span className="font-semibold text-slate-900">{req.serviceTitle}</span>
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    title={`Chat with ${req.hirerName}`}
+                    aria-label={`Chat with ${req.hirerName}`}
+                    onClick={() => openServiceChat(req.id)}
+                    className="w-7 h-7 rounded-full bg-sky-600 hover:bg-sky-700 text-white flex items-center justify-center shrink-0 cursor-pointer shadow-sm transition-colors"
+                  >
+                    <MessageCircle className="w-3.5 h-3.5" />
+                  </button>
                 </div>
+                {req.hirerLocationName && (
+                  <p className="text-[11px] text-cyan-700 truncate flex items-center gap-1">
+                    <MapPin className="w-3 h-3 shrink-0" />
+                    <span>Navigate to: {req.hirerLocationName}</span>
+                  </p>
+                )}
                 {req.note && <p className="text-[11px] text-slate-600 italic">&ldquo;{req.note}&rdquo;</p>}
                 <div className="flex gap-2">
                   <button
@@ -9273,7 +11509,9 @@ export default function App() {
               </div>
             ))}
 
-            {myPendingBuyRequests.map((req) => (
+            {myPendingBuyRequests
+              .filter((req) => !hiddenBuyRequestIds.has(req.id))
+              .map((req) => (
               <div
                 key={`my-buy-req-${req.id}`}
                 className="p-3 rounded-2xl bg-slate-50 border border-blue-200 space-y-2"
@@ -9282,7 +11520,22 @@ export default function App() {
                   <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-blue-600 text-white">
                     My Buy Request
                   </span>
-                  <span className="text-xs text-emerald-700 font-semibold">{req.price}</span>
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs text-emerald-700 font-semibold">{req.price}</span>
+                    <button
+                      type="button"
+                      title="Hide My Buy Request card"
+                      aria-label="Hide My Buy Request card"
+                      onClick={() => {
+                        triggerClickSound();
+                        setHiddenBuyRequestIds((prev) => new Set(prev).add(req.id));
+                      }}
+                      className="px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 border border-slate-200 text-slate-600 hover:text-slate-900 text-[11px] font-medium flex items-center gap-1 cursor-pointer transition-colors"
+                    >
+                      <EyeOff className="w-3 h-3" />
+                      <span>Hide</span>
+                    </button>
+                  </div>
                 </div>
                 <p className="text-xs text-slate-800">
                   Waiting for <span className="font-semibold text-slate-900">{req.sellerName}</span> on{' '}
@@ -9304,27 +11557,56 @@ export default function App() {
               </div>
             ))}
 
-            {confirmedIncomingViewings.map((viewing) => (
+            {confirmedIncomingViewings
+              .filter((viewing) => !hiddenViewingIds.has(viewing.id))
+              .map((viewing) => (
               <div
                 key={`seller-conf-${viewing.id}`}
-                className="p-3 rounded-2xl bg-slate-50 border border-emerald-200 space-y-1"
+                className="p-3 rounded-2xl bg-slate-50 border border-emerald-200 space-y-1.5"
               >
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-emerald-600 text-white">
                     Viewing Scheduled
                   </span>
-                  <span className="text-[11px] text-emerald-700 font-medium">
-                    {viewing.viewDate} • {viewing.viewTime}
-                  </span>
+                  <div className="flex items-center gap-2">
+                    <span className="text-[11px] text-emerald-700 font-medium">
+                      {viewing.viewDate} • {viewing.viewTime}
+                    </span>
+                    <button
+                      type="button"
+                      title="Hide Scheduled Viewing card"
+                      aria-label="Hide Scheduled Viewing card"
+                      onClick={() => {
+                        triggerClickSound();
+                        setHiddenViewingIds((prev) => new Set(prev).add(viewing.id));
+                      }}
+                      className="px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 border border-slate-200 text-slate-600 hover:text-slate-900 text-[11px] font-medium flex items-center gap-1 cursor-pointer transition-colors"
+                    >
+                      <EyeOff className="w-3 h-3" />
+                      <span>Hide</span>
+                    </button>
+                  </div>
                 </div>
                 <p className="text-xs text-slate-800">
                   <span className="font-semibold text-slate-900">{viewing.buyerName}</span> viewing{' '}
                   <span className="font-semibold text-slate-900">{viewing.listingTitle}</span>
                 </p>
+                <div className="flex gap-2 pt-0.5">
+                  <button
+                    type="button"
+                    onClick={() => handleTriggerManualViewingAlarm(viewing)}
+                    className="flex-1 py-1.5 px-3 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer shadow-xs transition-colors"
+                  >
+                    <BellRing className="w-3.5 h-3.5" />
+                    <span>⏰ Ring Alarm</span>
+                  </button>
+                </div>
               </div>
             ))}
 
-            {myConfirmedViewings.map((viewing) => {
+            {myConfirmedViewings
+              .filter((viewing) => !hiddenViewingIds.has(viewing.id))
+              .map((viewing) => {
               const targetListing = liveListingsById.get(viewing.listingId);
               return (
                 <div
@@ -9335,13 +11617,28 @@ export default function App() {
                     <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-emerald-600 text-white">
                       Viewing Confirmed
                     </span>
-                    <span className="text-[11px] text-emerald-700 font-medium">
-                      {viewing.viewDate} • {viewing.viewTime}
-                    </span>
+                    <div className="flex items-center gap-2">
+                      <span className="text-[11px] text-emerald-700 font-medium">
+                        {viewing.viewDate} • {viewing.viewTime}
+                      </span>
+                      <button
+                        type="button"
+                        title="Hide Confirmed Viewing card"
+                        aria-label="Hide Confirmed Viewing card"
+                        onClick={() => {
+                          triggerClickSound();
+                          setHiddenViewingIds((prev) => new Set(prev).add(viewing.id));
+                        }}
+                        className="px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 border border-slate-200 text-slate-600 hover:text-slate-900 text-[11px] font-medium flex items-center gap-1 cursor-pointer transition-colors"
+                      >
+                        <EyeOff className="w-3 h-3" />
+                        <span>Hide</span>
+                      </button>
+                    </div>
                   </div>
                   <p className="text-xs text-slate-900 font-medium">{viewing.listingTitle}</p>
-                  {targetListing && (
-                    <div className="flex gap-2">
+                  <div className="flex gap-2">
+                    {targetListing && (
                       <button
                         type="button"
                         onClick={() => {
@@ -9359,6 +11656,16 @@ export default function App() {
                         <Navigation className="w-3.5 h-3.5" />
                         <span>Directions</span>
                       </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => handleTriggerManualViewingAlarm(viewing)}
+                      className="py-1.5 px-3 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer shadow-xs transition-colors"
+                    >
+                      <BellRing className="w-3.5 h-3.5" />
+                      <span>Alarm</span>
+                    </button>
+                    {targetListing && (
                       <button
                         type="button"
                         onClick={() => {
@@ -9369,13 +11676,14 @@ export default function App() {
                       >
                         View Item
                       </button>
-                    </div>
-                  )}
+                    )}
+                  </div>
                 </div>
               );
             })}
           </div>
-        )}
+          );
+        })()}
 
       {/* Selected Live Post Detail Card */}
       {selectedPost && selectedPost.status !== 'completed' && activeOverlay === null && (() => {
@@ -9384,7 +11692,7 @@ export default function App() {
             ? effectiveSelfie
             : selectedPost.authorPhotoUrl;
         return (
-        <div className="absolute bottom-8 left-6 z-[1000] w-[calc(100%-6.5rem)] max-w-sm rounded-3xl bg-white/95 backdrop-blur-xl border border-slate-200 shadow-2xl p-5 text-slate-900">
+        <div className="absolute bottom-8 left-6 z-[1000] w-[calc(100%-6.5rem)] max-w-sm rounded-3xl bg-white border border-slate-200 shadow-2xl p-5 text-slate-900">
           <div className="flex items-start justify-between gap-2 mb-2">
             <div className="flex items-center gap-2.5 min-w-0">
               {postAvatarUrl && isSafeImageSrc(postAvatarUrl) ? (
@@ -9573,43 +11881,116 @@ export default function App() {
         );
       })()}
 
-      {/* Selected Live Seeker Detail Card (White Seeker Board on the Map) */}
+      {/* Selected Live Seeker Detail Card (White Seeker Board anchored at Seeker's exact map location) */}
       {selectedService && activeOverlay === null && (() => {
+        void mapViewportTick;
         const providerAvatarUrl =
           currentUser && selectedService.providerId === currentUser.uid && effectiveSelfie
             ? effectiveSelfie
             : selectedService.providerPhotoUrl;
         const isProvider = Boolean(currentUser && currentUser.uid === selectedService.providerId);
+        const isOwnLiveActive = Boolean(
+          isProvider &&
+            (selectedService.status === 'available' || selectedService.status === 'in_progress') &&
+            userCoords &&
+            (selectedService.status === 'in_progress' ||
+              lastSyncedAvailableServiceRef.current !== null ||
+              haversineDistanceMeters(
+                selectedService.lat,
+                selectedService.lng,
+                userCoords.lat,
+                userCoords.lng
+              ) < 50)
+        );
+        const liveLat =
+          isOwnLiveActive && userCoords
+            ? userCoords.lat
+            : selectedService.status === 'in_progress' &&
+              typeof selectedService.providerLat === 'number'
+            ? selectedService.providerLat
+            : selectedService.lat;
+        const liveLng =
+          isOwnLiveActive && userCoords
+            ? userCoords.lng
+            : selectedService.status === 'in_progress' &&
+              typeof selectedService.providerLng === 'number'
+            ? selectedService.providerLng
+            : selectedService.lng;
+
+        const map = mapInstanceRef.current;
+        const containerSize = map?.getSize();
+        const anchorPt = map ? map.latLngToContainerPoint([liveLat, liveLng]) : null;
+        const hasValidProjection = Boolean(
+          containerSize && containerSize.x > 0 && containerSize.y > 0 && anchorPt
+        );
+        const cardWidth = hasValidProjection
+          ? Math.min(265, Math.max(210, containerSize!.x - 24))
+          : 265;
+        const placeBelow = hasValidProjection ? anchorPt!.y < Math.min(250, containerSize!.y * 0.45) : false;
+        const anchoredLeft = hasValidProjection
+          ? Math.max(12, Math.min(anchorPt!.x - cardWidth / 2, containerSize!.x - cardWidth - 12))
+          : 24;
+        const arrowOffsetX = hasValidProjection
+          ? Math.max(18, Math.min(cardWidth - 18, anchorPt!.x - anchoredLeft))
+          : 24;
+        const anchoredStyle: React.CSSProperties | undefined = hasValidProjection
+          ? placeBelow
+            ? {
+                left: `${anchoredLeft}px`,
+                top: `${Math.max(76, Math.min(anchorPt!.y + 14, containerSize!.y - 180))}px`,
+                width: `${cardWidth}px`,
+              }
+            : {
+                left: `${anchoredLeft}px`,
+                bottom: `${Math.max(16, Math.min(containerSize!.y - anchorPt!.y + 12, containerSize!.y - 100))}px`,
+                width: `${cardWidth}px`,
+              }
+          : undefined;
+
         const tradeMeta = getSeekerTradeMeta(selectedService.title, selectedService.skills);
         const { province, location } = extractProvinceAndLocation(selectedService.locationName);
         return (
-          <div className="absolute bottom-8 left-6 z-[1000] w-[calc(100%-6.5rem)] max-w-sm rounded-3xl bg-white/95 backdrop-blur-xl border border-slate-200 shadow-2xl p-5 text-slate-900">
-            <div className="flex items-start justify-between gap-2 mb-2.5">
-              <div className="flex items-center gap-2.5 min-w-0">
+          <div
+            style={anchoredStyle}
+            className={
+              hasValidProjection
+                ? 'absolute z-[1000]'
+                : 'absolute bottom-8 left-6 z-[1000] w-[calc(100%-6.5rem)] max-w-[265px]'
+            }
+          >
+            {hasValidProjection && placeBelow && (
+              <div
+                style={{ left: `${arrowOffsetX}px` }}
+                className="absolute -top-1.5 -translate-x-1/2 w-3 h-3 rotate-45 bg-white border-l border-t border-slate-200 z-10 pointer-events-none"
+              />
+            )}
+            <div className="relative rounded-2xl bg-white border border-slate-200 shadow-xl p-3 text-slate-900 max-h-[calc(100dvh-116px)] overflow-y-auto">
+            <div className="flex items-start justify-between gap-2 mb-1.5">
+              <div className="flex items-center gap-2 min-w-0">
                 <div className="relative shrink-0">
                   {providerAvatarUrl && isSafeImageSrc(providerAvatarUrl) ? (
                     <img
                       src={providerAvatarUrl}
                       alt={selectedService.providerName}
                       referrerPolicy="no-referrer"
-                      className="w-10 h-10 rounded-full object-cover border-2 border-cyan-500 shadow-sm"
+                      className="w-8 h-8 rounded-full object-cover border-2 border-cyan-500 shadow-sm"
                     />
                   ) : (
-                    <div className="w-10 h-10 rounded-full bg-gradient-to-br from-cyan-500 to-blue-600 flex items-center justify-center shadow-sm">
-                      <SeekerLogo className="w-5 h-5 text-white" />
+                    <div className="w-8 h-8 rounded-full bg-gradient-to-br from-cyan-500 to-blue-600 flex items-center justify-center shadow-sm">
+                      <SeekerLogo className="w-4 h-4 text-white" />
                     </div>
                   )}
                   <span
                     title="Seeker"
-                    className="absolute -bottom-1 -right-1 w-5 h-5 rounded-full bg-cyan-600 border-2 border-white flex items-center justify-center shadow"
+                    className="absolute -bottom-0.5 -right-0.5 w-4 h-4 rounded-full bg-cyan-600 border-2 border-white flex items-center justify-center shadow"
                   >
-                    <SeekerLogo className="w-3 h-3 text-white" />
+                    <SeekerLogo className="w-2.5 h-2.5 text-white" />
                   </span>
                 </div>
                 <div className="min-w-0">
-                  <div className="flex items-center gap-1.5 flex-wrap mb-0.5">
+                  <div className="flex items-center gap-1 flex-wrap mb-0.5">
                     <span
-                      className={`inline-block text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full text-white ${
+                      className={`inline-block text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded-full text-white ${
                         selectedService.status === 'in_progress'
                           ? 'bg-blue-600'
                           : selectedService.status === 'completed'
@@ -9627,12 +12008,12 @@ export default function App() {
                         ? 'Paused'
                         : 'Live Seeker'}
                     </span>
-                    <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-cyan-50 text-cyan-700 border border-cyan-200">
+                    <span className="text-[9px] font-semibold px-1.5 py-0.5 rounded-full bg-cyan-50 text-cyan-700 border border-cyan-200">
                       {tradeMeta.category}
                     </span>
                   </div>
-                  <p className="text-xs text-slate-600 truncate">
-                    Offered by <span className="font-semibold text-slate-800">{selectedService.providerName}</span>
+                  <p className="text-[11px] text-slate-600 truncate">
+                    By <span className="font-semibold text-slate-800">{selectedService.providerName}</span>
                   </p>
                 </div>
               </div>
@@ -9640,30 +12021,30 @@ export default function App() {
                 type="button"
                 onClick={() => setSelectedServiceId(null)}
                 aria-label="Close Seeker Board"
-                className="w-7 h-7 rounded-full bg-slate-100 hover:bg-slate-200 flex items-center justify-center cursor-pointer shrink-0 transition-colors"
+                className="w-6 h-6 rounded-full bg-slate-100 hover:bg-slate-200 flex items-center justify-center cursor-pointer shrink-0 transition-colors"
               >
-                <X className="w-4 h-4 text-slate-700" />
+                <X className="w-3.5 h-3.5 text-slate-700" />
               </button>
             </div>
 
-            <p className="text-sm font-bold text-slate-900 mb-1 leading-snug">
+            <p className="text-xs font-bold text-slate-900 mb-0.5 leading-snug">
               {selectedService.title}
             </p>
-            <p className="text-xs text-slate-600 mb-3 line-clamp-2 leading-snug">
+            <p className="text-[11px] text-slate-600 mb-2 line-clamp-1 leading-snug">
               {selectedService.skills}
             </p>
 
             {/* Seekers Trade Support Gadget */}
-            <div className="mb-3 p-2.5 rounded-2xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2 min-w-0">
-                <div className="w-7 h-7 rounded-xl bg-cyan-100 text-cyan-700 flex items-center justify-center shrink-0">
-                  <SeekerLogo className="w-4 h-4" />
+            <div className="mb-2 p-1.5 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 min-w-0">
+                <div className="w-6 h-6 rounded-lg bg-cyan-100 text-cyan-700 flex items-center justify-center shrink-0">
+                  <SeekerLogo className="w-3.5 h-3.5" />
                 </div>
                 <div className="min-w-0">
-                  <p className="text-[10px] font-bold uppercase tracking-wider text-cyan-700">
+                  <p className="text-[9px] font-bold uppercase tracking-wider text-cyan-700 leading-none">
                     Seekers Trade
                   </p>
-                  <p className="text-[11px] font-medium text-slate-700 truncate">
+                  <p className="text-[10px] font-medium text-slate-700 truncate mt-0.5">
                     {location} • {province}
                   </p>
                 </div>
@@ -9678,129 +12059,222 @@ export default function App() {
                   setSelectedSeekerLocation('all');
                   setShowSeekersFullScreen(true);
                 }}
-                className="px-2.5 py-1.5 rounded-xl bg-white hover:bg-cyan-50 border border-slate-200 text-[11px] font-semibold text-cyan-700 shrink-0 cursor-pointer transition-colors"
+                className="px-2 py-1 rounded-lg bg-white hover:bg-cyan-50 border border-slate-200 text-[10px] font-semibold text-cyan-700 shrink-0 cursor-pointer transition-colors"
               >
                 Trade Board
               </button>
             </div>
 
-            <div className="space-y-1.5 text-xs text-slate-700">
-              <div className="flex items-start gap-2">
-                <MapPin className="w-3.5 h-3.5 text-cyan-600 shrink-0 mt-0.5" />
-                <span className="line-clamp-2">{selectedService.locationName}</span>
+            <div className="space-y-1 text-[11px] text-slate-700">
+              <div className="flex items-start gap-1.5">
+                <MapPin className="w-3 h-3 text-cyan-600 shrink-0 mt-0.5" />
+                <span className="line-clamp-1">{selectedService.locationName}</span>
               </div>
-              <div className="flex items-center gap-4 pt-1">
-                <div className="flex items-center gap-1.5 text-emerald-700 font-bold">
-                  <DollarSign className="w-3.5 h-3.5" />
+              <div className="flex items-center gap-3 pt-0.5">
+                <div className="flex items-center gap-1 text-emerald-700 font-bold">
+                  <DollarSign className="w-3 h-3" />
                   <span>{selectedService.rate}</span>
                 </div>
-                {selectedService.rating !== null && (
+                {selectedService.rating > 0 ? (
                   <div className="flex items-center gap-1 text-amber-600 font-semibold">
-                    <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-500" />
-                    <span>{selectedService.rating}/5</span>
+                    <div className="flex items-center gap-0.5">
+                      {[1, 2, 3, 4, 5].map((s) => (
+                        <Star
+                          key={s}
+                          className={`w-3 h-3 ${
+                            s <= Math.round(selectedService.rating)
+                              ? 'fill-amber-400 text-amber-500'
+                              : 'text-slate-300'
+                          }`}
+                        />
+                      ))}
+                    </div>
+                    <span>
+                      {selectedService.rating.toFixed(1)}/5
+                      {selectedService.ratingCount && selectedService.ratingCount > 0
+                        ? ` (${selectedService.ratingCount})`
+                        : ''}
+                    </span>
                   </div>
+                ) : (
+                  <span className="text-[10px] text-slate-500">No ratings yet</span>
                 )}
               </div>
+              {selectedService.status === 'in_progress' && selectedService.hirerLocationName && (
+                <div className="flex items-start gap-1.5 text-[10px] text-cyan-700 font-medium pt-0.5">
+                  <Navigation className="w-3 h-3 text-cyan-600 shrink-0 mt-0.5" />
+                  <span className="line-clamp-1">Gig Dest: {selectedService.hirerLocationName}</span>
+                </div>
+              )}
             </div>
 
             {/* Non-provider Hire / Circle Loading Waiting / Accepted status */}
             {!isProvider && (
-              <div className="mt-4">
+              <div className="mt-2.5">
                 {selectedServiceHireReq?.status === 'pending' ? (
-                  <div className="w-full py-2.5 px-3 rounded-xl bg-cyan-50 border border-cyan-200 flex items-center justify-center gap-2.5 text-xs font-medium text-cyan-800">
-                    <Loader2 className="w-4 h-4 animate-spin text-cyan-600 shrink-0" />
-                    <span>Waiting for seeker to accept...</span>
+                  <div className="space-y-1.5">
+                    <div className="w-full py-1.5 px-2.5 rounded-xl bg-cyan-50 border border-cyan-200 flex items-center justify-center gap-2 text-[11px] font-medium text-cyan-800">
+                      <Loader2 className="w-3.5 h-3.5 animate-spin text-cyan-600 shrink-0" />
+                      <span>Waiting for seeker to accept...</span>
+                    </div>
+                    {selectedServiceHireReq.hirerLocationName && (
+                      <p className="text-[10px] text-slate-600 truncate px-1">
+                        Gig Dest: {selectedServiceHireReq.hirerLocationName}
+                      </p>
+                    )}
+                    <div className="flex gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => openServiceChat(selectedServiceHireReq.id)}
+                        className="flex-1 py-1.5 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-[11px] font-semibold flex items-center justify-center gap-1 cursor-pointer"
+                      >
+                        <MessageCircle className="w-3 h-3" />
+                        <span>Chat</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleOpenCancelGigModal('hirer', selectedService, selectedServiceHireReq)
+                        }
+                        className="flex-1 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-[11px] font-semibold flex items-center justify-center gap-1 cursor-pointer"
+                      >
+                        <X className="w-3 h-3" />
+                        <span>Cancel Request</span>
+                      </button>
+                    </div>
                   </div>
                 ) : selectedServiceHireReq?.status === 'accepted' ||
                   (currentUser &&
                     selectedService.hiredByUserId === currentUser.uid &&
                     selectedService.status === 'in_progress') ? (
-                  <div className="space-y-2">
-                    <div className="w-full py-2.5 px-3 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center justify-center gap-2 text-xs font-semibold text-emerald-700">
-                      <Navigation className="w-4 h-4" />
-                      <span>Navigating to owner destination</span>
+                  <div className="space-y-1.5">
+                    <div className="w-full py-1.5 px-2.5 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center justify-center gap-1.5 text-[11px] font-semibold text-emerald-700">
+                      <Navigation className="w-3.5 h-3.5" />
+                      <span>Navigating to gig destination</span>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        triggerClickSound();
-                        setHirerTrackingServiceId(selectedService.id);
-                        setSelectedServiceId(null);
-                        lastFittedHirerServiceKeyRef.current = null;
-                        setNavRecenterTick((n) => n + 1);
-                      }}
-                      className="w-full py-2 rounded-xl bg-cyan-600 hover:bg-cyan-700 text-white text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
-                    >
-                      <Navigation className="w-4 h-4" />
-                      <span>Show Road Route on Map</span>
-                    </button>
-                    {selectedService.status === 'in_progress' && (
+                    <div className="flex gap-1.5">
                       <button
                         type="button"
                         onClick={() => {
                           triggerClickSound();
-                          setRatingError(null);
-                          setRatingTargetPost(null);
-                          setRatingTargetService(selectedService);
-                          setRatingStars(5);
-                          setRatingComment('');
+                          setHirerTrackingServiceId(selectedService.id);
+                          setSelectedServiceId(null);
+                          lastFittedHirerServiceKeyRef.current = null;
+                          setNavRecenterTick((n) => n + 1);
                         }}
-                        className="w-full py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
+                        className="flex-1 py-1.5 rounded-xl bg-cyan-600 hover:bg-cyan-700 text-white text-[11px] font-semibold flex items-center justify-center gap-1 cursor-pointer"
                       >
-                        <CheckCircle2 className="w-4 h-4" />
-                        <span>Service Completed</span>
+                        <Navigation className="w-3 h-3" />
+                        <span>Road Route</span>
                       </button>
-                    )}
+                      {currentUser && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            openServiceChat(
+                              selectedServiceHireReq?.id ?? `${selectedService.id}_${currentUser.uid}`
+                            )
+                          }
+                          className="px-2.5 py-1.5 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-[11px] font-semibold flex items-center justify-center gap-1 cursor-pointer shrink-0"
+                        >
+                          <MessageCircle className="w-3 h-3" />
+                          <span>Chat</span>
+                        </button>
+                      )}
+                      {currentUser &&
+                        selectedService.hiredByUserId === currentUser.uid &&
+                        selectedService.status === 'in_progress' && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedServiceId(null);
+                              handleOpenSetDestModal(selectedService);
+                            }}
+                            className="px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 border border-slate-200 text-slate-700 text-[11px] font-semibold flex items-center justify-center gap-1 cursor-pointer shrink-0"
+                          >
+                            <MapPin className="w-3 h-3 text-cyan-600" />
+                            <span>Set Dest</span>
+                          </button>
+                        )}
+                    </div>
+                    {currentUser &&
+                      selectedService.hiredByUserId === currentUser.uid &&
+                      selectedService.status === 'in_progress' && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              triggerClickSound();
+                              setRatingError(null);
+                              setRatingTargetPost(null);
+                              setRatingTargetService(selectedService);
+                              setRatingStars(5);
+                              setRatingComment('');
+                            }}
+                            className="w-full py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
+                          >
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                            <span>Gig Completed</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleOpenCancelGigModal(
+                                'hirer',
+                                selectedService,
+                                selectedServiceHireReq
+                              )
+                            }
+                            className="w-full py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-[11px] font-semibold flex items-center justify-center gap-1 cursor-pointer"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                            <span>Cancel Gig</span>
+                          </button>
+                        </>
+                      )}
                   </div>
-                ) : selectedServiceHireReq?.status === 'declined' ? (
-                  <div className="space-y-2">
-                    <div className="w-full py-2 px-3 rounded-xl bg-slate-100 text-center text-xs text-slate-600">
-                      Hire request was declined
+                ) : selectedServiceHireReq?.status === 'declined' ||
+                  selectedServiceHireReq?.status === 'cancelled' ? (
+                  <div className="space-y-1.5">
+                    <div className="w-full py-1.5 px-2.5 rounded-xl bg-slate-100 text-center text-[11px] text-slate-600">
+                      {selectedServiceHireReq.status === 'cancelled'
+                        ? `Cancelled by ${selectedServiceHireReq.cancelledByName || 'user'}: "${selectedServiceHireReq.cancelReason || 'No reason'}"`
+                        : 'Hire request was declined'}
                     </div>
                     {selectedService.status === 'available' && (
                       <button
                         type="button"
                         onClick={() => {
                           triggerClickSound();
-                          void handleQuickHireService(selectedService);
+                          handleOpenHireModal(selectedService, false);
                         }}
-                        disabled={isQuickHiringServiceId === selectedService.id}
-                        className="w-full py-2.5 rounded-xl bg-cyan-600 hover:bg-cyan-700 disabled:opacity-60 text-white text-xs font-semibold flex items-center justify-center gap-2 cursor-pointer transition-colors"
+                        className="w-full py-1.5 rounded-xl bg-cyan-600 hover:bg-cyan-700 text-white text-[11px] font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
                       >
-                        {isQuickHiringServiceId === selectedService.id ? (
-                          <Loader2 className="w-4 h-4 animate-spin" />
-                        ) : (
-                          <RotateCcw className="w-4 h-4" />
-                        )}
-                        <span>Hire Again</span>
+                        <RotateCcw className="w-3.5 h-3.5" />
+                        <span>Hire Again &amp; Set Location</span>
                       </button>
                     )}
                   </div>
                 ) : selectedService.status === 'available' ? (
-                  <div className="flex gap-2">
+                  <div className="flex gap-1.5">
                     <button
                       type="button"
                       onClick={() => {
                         triggerClickSound();
-                        void handleQuickHireService(selectedService);
+                        handleOpenHireModal(selectedService, false);
                       }}
-                      disabled={isQuickHiringServiceId === selectedService.id}
-                      className="flex-1 py-2.5 rounded-xl bg-cyan-600 hover:bg-cyan-700 disabled:opacity-60 text-white text-xs font-semibold flex items-center justify-center gap-2 cursor-pointer transition-colors shadow-sm"
+                      className="flex-1 py-1.5 rounded-xl bg-cyan-600 hover:bg-cyan-700 text-white text-[11px] font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition-colors shadow-sm"
                     >
-                      {isQuickHiringServiceId === selectedService.id ? (
-                        <Loader2 className="w-4 h-4 animate-spin" />
-                      ) : (
-                        <Check className="w-4 h-4" />
-                      )}
+                      <Check className="w-3.5 h-3.5" />
                       <span>{currentUser ? 'Hire Service' : 'Sign in to Hire'}</span>
                     </button>
                     <button
                       type="button"
                       onClick={() => handleStartSeekerPostNavigation(selectedService)}
-                      className="px-3.5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition-colors shadow-sm shrink-0"
+                      className="px-2.5 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-semibold flex items-center justify-center gap-1 cursor-pointer transition-colors shadow-sm shrink-0"
                     >
-                      <Navigation className="w-4 h-4" />
-                      <span>Start Navigation</span>
+                      <Navigation className="w-3.5 h-3.5" />
+                      <span>Navigate</span>
                     </button>
                   </div>
                 ) : null}
@@ -9809,51 +12283,159 @@ export default function App() {
 
             {/* Service provider controls */}
             {isProvider && (
-              <div className="mt-4 space-y-2">
+              <div className="mt-2.5 space-y-1.5">
                 {selectedServiceIncomingReqs.length > 0 && (
-                  <div className="space-y-2">
-                    {selectedServiceIncomingReqs.map((req) => (
+                  <div className="space-y-1.5">
+                    {selectedServiceIncomingReqs.map((req) => {
+                      const reqTel = normalizePhoneForTel(req.hirerPhone);
+                      const reqWa = normalizePhoneForWhatsApp(req.hirerPhone);
+                      return (
                       <div
                         key={req.id}
-                        className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-2"
+                        className="p-2 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5"
                       >
-                        <span className="text-xs font-medium text-slate-900 truncate">
-                          {req.hirerName}
-                        </span>
-                        <div className="flex gap-1.5 shrink-0">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              triggerClickSound();
-                              void handleAcceptServiceHireRequest(req);
-                            }}
-                            disabled={processingHireRequestId !== null}
-                            className="px-2.5 py-1 rounded-lg bg-cyan-600 hover:bg-cyan-700 disabled:opacity-50 text-[11px] font-semibold text-white flex items-center gap-1 cursor-pointer"
-                          >
-                            {processingHireRequestId === req.id && (
-                              <Loader2 className="w-3 h-3 animate-spin" />
-                            )}
-                            <span>Accept</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              triggerClickSound();
-                              void handleDeclineServiceHireRequest(req);
-                            }}
-                            disabled={processingHireRequestId !== null}
-                            className="px-2 py-1 rounded-lg bg-slate-200 hover:bg-slate-300 disabled:opacity-50 text-[11px] text-slate-800 cursor-pointer"
-                          >
-                            Decline
-                          </button>
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <span className="text-[11px] font-medium text-slate-900 truncate">
+                              {req.hirerName}
+                            </span>
+                            <button
+                              type="button"
+                              title={`Chat with ${req.hirerName}`}
+                              aria-label={`Chat with ${req.hirerName}`}
+                              onClick={() => openServiceChat(req.id)}
+                              className="w-6 h-6 rounded-full bg-sky-600 hover:bg-sky-700 text-white flex items-center justify-center shrink-0 cursor-pointer"
+                            >
+                              <MessageCircle className="w-3 h-3" />
+                            </button>
+                          </div>
+                          <div className="flex gap-1 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                triggerClickSound();
+                                void handleAcceptServiceHireRequest(req);
+                              }}
+                              disabled={processingHireRequestId !== null}
+                              className="px-2 py-1 rounded-lg bg-cyan-600 hover:bg-cyan-700 disabled:opacity-50 text-[10px] font-semibold text-white flex items-center gap-1 cursor-pointer"
+                            >
+                              {processingHireRequestId === req.id && (
+                                <Loader2 className="w-3 h-3 animate-spin" />
+                              )}
+                              <span>Accept</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                triggerClickSound();
+                                void handleDeclineServiceHireRequest(req);
+                              }}
+                              disabled={processingHireRequestId !== null}
+                              className="px-2 py-1 rounded-lg bg-slate-200 hover:bg-slate-300 disabled:opacity-50 text-[10px] text-slate-800 cursor-pointer"
+                            >
+                              Decline
+                            </button>
+                          </div>
                         </div>
+                        {req.hirerLocationName && (
+                          <p className="text-[10px] text-cyan-700 truncate flex items-center gap-1">
+                            <MapPin className="w-2.5 h-2.5 shrink-0" />
+                            <span>{req.hirerLocationName}</span>
+                          </p>
+                        )}
+                        {(reqWa || reqTel) && (
+                          <div className="flex gap-1.5">
+                            {reqWa && (
+                              <a
+                                href={`https://wa.me/${reqWa}`}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                onClick={() => triggerClickSound()}
+                                className="flex-1 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-semibold flex items-center justify-center gap-1"
+                              >
+                                <MessageCircle className="w-3 h-3" />
+                                <span>WhatsApp</span>
+                              </a>
+                            )}
+                            {reqTel && (
+                              <a
+                                href={`tel:${reqTel}`}
+                                onClick={() => triggerClickSound()}
+                                className="flex-1 py-1 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[10px] font-semibold flex items-center justify-center gap-1"
+                              >
+                                <Phone className="w-3 h-3" />
+                                <span>Call</span>
+                              </a>
+                            )}
+                          </div>
+                        )}
                       </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 )}
 
-                {selectedService.status === 'in_progress' && (
-                  <div className="space-y-2">
+                {selectedService.status === 'in_progress' && (() => {
+                  const acceptedReq = incomingServiceHireRequests.find(
+                    (r) =>
+                      r.serviceId === selectedService.id &&
+                      (r.status === 'accepted' || r.hirerId === selectedService.hiredByUserId)
+                  );
+                  const acceptedReqId =
+                    acceptedReq?.id ||
+                    (selectedService.hiredByUserId
+                      ? `${selectedService.id}_${selectedService.hiredByUserId}`
+                      : '');
+                  const activeWa = normalizePhoneForWhatsApp(acceptedReq?.hirerPhone);
+                  const activeTel = normalizePhoneForTel(acceptedReq?.hirerPhone);
+                  return (
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-2 px-2 py-1.5 rounded-xl bg-slate-50 border border-slate-200">
+                      <span className="text-[11px] text-slate-700 truncate">
+                        Hired by:{' '}
+                        <strong className="text-slate-900">
+                          {selectedService.hiredByUserName || 'Client'}
+                        </strong>
+                      </span>
+                      {acceptedReqId && (
+                        <button
+                          type="button"
+                          title={`Chat with ${selectedService.hiredByUserName || 'Client'}`}
+                          aria-label={`Chat with ${selectedService.hiredByUserName || 'Client'}`}
+                          onClick={() => openServiceChat(acceptedReqId)}
+                          className="px-2 py-1 rounded-full bg-sky-600 hover:bg-sky-700 text-white text-[10px] font-semibold flex items-center gap-1 shrink-0 cursor-pointer"
+                        >
+                          <MessageCircle className="w-3 h-3" />
+                          <span>Chat</span>
+                        </button>
+                      )}
+                    </div>
+                    {(activeWa || activeTel) && (
+                      <div className="flex gap-1.5">
+                        {activeWa && (
+                          <a
+                            href={`https://wa.me/${activeWa}`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            onClick={() => triggerClickSound()}
+                            className="flex-1 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold flex items-center justify-center gap-1"
+                          >
+                            <MessageCircle className="w-3.5 h-3.5" />
+                            <span>WhatsApp</span>
+                          </a>
+                        )}
+                        {activeTel && (
+                          <a
+                            href={`tel:${activeTel}`}
+                            onClick={() => triggerClickSound()}
+                            className="flex-1 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-semibold flex items-center justify-center gap-1"
+                          >
+                            <Phone className="w-3.5 h-3.5" />
+                            <span>Call Client</span>
+                          </a>
+                        )}
+                      </div>
+                    )}
                     <button
                       type="button"
                       onClick={() => {
@@ -9873,43 +12455,46 @@ export default function App() {
                         ]);
                         map.fitBounds(bounds, { padding: [95, 70], maxZoom: 16 });
                       }}
-                      className="w-full py-2.5 rounded-xl bg-cyan-600 hover:bg-cyan-700 text-xs font-semibold text-white flex items-center justify-center gap-1.5 cursor-pointer"
+                      className="w-full py-1.5 rounded-xl bg-cyan-600 hover:bg-cyan-700 text-[11px] font-semibold text-white flex items-center justify-center gap-1.5 cursor-pointer"
                     >
-                      <Navigation className="w-4 h-4" />
-                      <span>Start Navigation to {selectedService.hiredByUserName || 'Owner Destination'}</span>
+                      <Navigation className="w-3.5 h-3.5" />
+                      <span>
+                        Navigate to{' '}
+                        {selectedService.hirerLocationName ||
+                          selectedService.hiredByUserName ||
+                          'Gig Destination'}
+                      </span>
                     </button>
+                    <div className="w-full py-1.5 px-2.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-[10px] font-medium text-center">
+                      In progress — only {selectedService.hiredByUserName || 'the client'} can click Gig Completed &amp; rate
+                    </div>
                     <button
                       type="button"
-                      onClick={() => {
-                        triggerClickSound();
-                        void handleCompleteServiceAsSeeker(selectedService);
-                      }}
-                      disabled={processingServiceId === selectedService.id}
-                      className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-xs font-semibold text-white flex items-center justify-center gap-1.5 cursor-pointer"
+                      onClick={() =>
+                        handleOpenCancelGigModal('seeker', selectedService, acceptedReq ?? null)
+                      }
+                      className="w-full py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-[11px] font-semibold flex items-center justify-center gap-1 cursor-pointer"
                     >
-                      {processingServiceId === selectedService.id ? (
-                        <Loader2 className="w-4 h-4 animate-spin" />
-                      ) : (
-                        <CheckCircle2 className="w-4 h-4" />
-                      )}
-                      <span>Gig Completed</span>
+                      <X className="w-3.5 h-3.5" />
+                      <span>Cancel Gig</span>
                     </button>
                   </div>
-                )}
+                  );
+                })()}
 
                 {selectedService.status === 'available' && (
                   <button
                     type="button"
                     onClick={() => handleStartSeekerPostNavigation(selectedService)}
-                    className="w-full py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-xs font-semibold text-white flex items-center justify-center gap-1.5 cursor-pointer"
+                    className="w-full py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-[11px] font-semibold text-white flex items-center justify-center gap-1.5 cursor-pointer"
                   >
-                    <Navigation className="w-4 h-4" />
-                    <span>Start Navigation to Owner Destination</span>
+                    <Navigation className="w-3.5 h-3.5" />
+                    <span>Navigate to Destination</span>
                   </button>
                 )}
 
                 {(selectedService.status === 'available' || selectedService.status === 'paused' || selectedService.status === 'completed') && (
-                  <div className="flex gap-2">
+                  <div className="flex gap-1.5">
                     <button
                       type="button"
                       onClick={() => {
@@ -9917,7 +12502,7 @@ export default function App() {
                         void handleToggleServiceStatus(selectedService);
                       }}
                       disabled={processingServiceId === selectedService.id}
-                      className="flex-1 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 disabled:opacity-50 text-xs font-medium text-slate-800 cursor-pointer border border-slate-200"
+                      className="flex-1 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 disabled:opacity-50 text-[11px] font-medium text-slate-800 cursor-pointer border border-slate-200"
                     >
                       {selectedService.status === 'available'
                         ? 'Pause'
@@ -9932,9 +12517,9 @@ export default function App() {
                         void handleDeleteService(selectedService.id);
                       }}
                       disabled={processingServiceId === selectedService.id}
-                      className="flex-1 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 disabled:opacity-50 border border-rose-200 text-xs font-medium text-rose-700 flex items-center justify-center gap-1.5 cursor-pointer"
+                      className="flex-1 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 disabled:opacity-50 border border-rose-200 text-[11px] font-medium text-rose-700 flex items-center justify-center gap-1 cursor-pointer"
                     >
-                      <Trash2 className="w-3.5 h-3.5" />
+                      <Trash2 className="w-3 h-3" />
                       <span>
                         {processingServiceId === selectedService.id ? 'Removing...' : 'Remove'}
                       </span>
@@ -9942,6 +12527,13 @@ export default function App() {
                   </div>
                 )}
               </div>
+            )}
+            </div>
+            {hasValidProjection && !placeBelow && (
+              <div
+                style={{ left: `${arrowOffsetX}px` }}
+                className="absolute -bottom-1.5 -translate-x-1/2 w-3 h-3 rotate-45 bg-white border-r border-b border-slate-200 z-10 pointer-events-none"
+              />
             )}
           </div>
         );
@@ -9959,7 +12551,7 @@ export default function App() {
         const isConfirmingBuy = confirmBuyListingId === selectedListingLive.id;
 
         return (
-        <div className="absolute bottom-8 left-6 z-[1000] w-[calc(100%-6.5rem)] max-w-sm rounded-3xl bg-white/95 backdrop-blur-xl border border-slate-200 shadow-2xl p-5 text-slate-900 max-h-[75vh] overflow-y-auto">
+        <div className="absolute bottom-8 left-6 z-[1000] w-[calc(100%-6.5rem)] max-w-sm rounded-3xl bg-white border border-slate-200 shadow-2xl p-5 text-slate-900 max-h-[75vh] overflow-y-auto">
           <div className="flex items-start justify-between gap-2 mb-2">
             <div className="flex items-center gap-2.5 min-w-0">
               {sellerAvatarUrl && isSafeImageSrc(sellerAvatarUrl) ? (
@@ -10016,7 +12608,7 @@ export default function App() {
                     className="w-full h-full object-cover"
                   />
                   {imgs.length > 1 && (
-                    <span className="absolute bottom-2 right-2 px-2 py-0.5 rounded-full bg-white/90 text-[10px] font-semibold text-slate-900 shadow">
+                    <span className="absolute bottom-2 right-2 px-2 py-0.5 rounded-full bg-white border border-slate-200 text-[10px] font-semibold text-slate-900 shadow">
                       {activeIdx + 1} / {imgs.length}
                     </span>
                   )}
@@ -10556,10 +13148,12 @@ export default function App() {
           <form
             onClick={(e) => e.stopPropagation()}
             onSubmit={ratingTargetService ? handleCompleteAndRateService : handleCompleteAndRatePost}
-            className="w-full max-w-sm rounded-3xl bg-white/20 backdrop-blur-xl border border-white/30 shadow-2xl p-6 text-white space-y-4"
+            className="w-full max-w-sm rounded-3xl bg-white border border-slate-200 shadow-2xl p-6 text-slate-900 space-y-4"
           >
             <div className="flex items-center justify-between">
-              <h2 className="text-base font-semibold text-white">Complete & Rate</h2>
+              <h2 className="text-base font-semibold text-slate-900">
+                {ratingTargetService ? 'Gig Completed & Rate' : 'Complete & Rate'}
+              </h2>
               <button
                 type="button"
                 onClick={() => {
@@ -10567,20 +13161,20 @@ export default function App() {
                   setRatingTargetPost(null);
                   setRatingTargetService(null);
                 }}
-                className="w-8 h-8 rounded-full bg-white/15 hover:bg-white/25 flex items-center justify-center cursor-pointer"
+                className="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 flex items-center justify-center cursor-pointer"
               >
-                <X className="w-4 h-4 text-white" />
+                <X className="w-4 h-4 text-slate-700" />
               </button>
             </div>
 
-            <p className="text-xs text-white/85">
+            <p className="text-xs text-slate-600">
               {ratingTargetService ? (
                 <>
-                  Rate <span className="font-semibold text-white">{ratingTargetService.providerName}</span> for completing this service:
+                  Rate <span className="font-semibold text-slate-900">{ratingTargetService.providerName}</span> for completing this service:
                 </>
               ) : (
                 <>
-                  Rate <span className="font-semibold text-white">{ratingTargetPost?.assignedUserName}</span> for completing this post:
+                  Rate <span className="font-semibold text-slate-900">{ratingTargetPost?.assignedUserName}</span> for completing this post:
                 </>
               )}
             </p>
@@ -10598,7 +13192,7 @@ export default function App() {
                     className={`w-8 h-8 ${
                       star <= ratingStars
                         ? 'fill-amber-400 text-amber-400'
-                        : 'text-white/40'
+                        : 'text-slate-300'
                     }`}
                   />
                 </button>
@@ -10611,12 +13205,12 @@ export default function App() {
               value={ratingComment}
               onChange={(e) => setRatingComment(e.target.value)}
               placeholder="Optional feedback for their profile..."
-              className="w-full px-3.5 py-2.5 rounded-xl bg-white/15 border border-white/25 text-white placeholder-white/60 text-sm focus:outline-none focus:ring-2 focus:ring-white/40 resize-none"
+              className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-slate-900 placeholder-slate-400 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/30 resize-none"
             />
 
             {ratingError && (
-              <div className="rounded-xl bg-amber-500/20 border border-amber-300/40 px-3 py-2 text-xs text-amber-100 flex items-start gap-2">
-                <AlertCircle className="w-4 h-4 text-amber-300 shrink-0 mt-0.5" />
+              <div className="rounded-xl bg-amber-50 border border-amber-200 px-3 py-2 text-xs text-amber-800 flex items-start gap-2">
+                <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
                 <span>{ratingError}</span>
               </div>
             )}
@@ -10624,7 +13218,7 @@ export default function App() {
             <button
               type="submit"
               disabled={isSubmittingRating}
-              className="w-full py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-600 disabled:opacity-60 text-white font-semibold text-sm flex items-center justify-center gap-2 cursor-pointer"
+              className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white font-semibold text-sm flex items-center justify-center gap-2 cursor-pointer"
             >
               <Check className="w-4 h-4" />
               <span>
@@ -10633,7 +13227,7 @@ export default function App() {
                   : ratingError
                   ? 'Retry & Submit Rating'
                   : ratingTargetService
-                  ? 'Service Completed & Submit Rating'
+                  ? 'Gig Completed & Submit Rating'
                   : 'Post Completed & Submit Rating'}
               </span>
             </button>
@@ -10641,198 +13235,926 @@ export default function App() {
         </div>
       )}
 
+      {/* Set Gig Destination Pop-up Modal (Type Location -> Exact Gig Post Pin on Map) */}
+      {setDestModalService && (
+        <div
+          onClick={() => {
+            if (!isSavingDest) {
+              setSetDestModalService(null);
+              setSetDestError(null);
+            }
+          }}
+          className="fixed inset-0 z-[1260] bg-slate-950/60 backdrop-blur-md flex items-center justify-center p-4"
+        >
+          <form
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={handleSubmitSetDestModal}
+            className="w-full max-w-sm rounded-3xl bg-white border border-slate-200 shadow-2xl p-6 text-slate-900 space-y-4"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <div className="w-8 h-8 rounded-full bg-cyan-50 border border-cyan-200 flex items-center justify-center shrink-0">
+                  <MapPin className="w-4 h-4 text-cyan-600" />
+                </div>
+                <div>
+                  <h2 className="text-base font-semibold text-slate-900 leading-tight">
+                    Set Gig Destination
+                  </h2>
+                  <p className="text-[11px] text-slate-500 truncate max-w-[200px]">
+                    {setDestModalService.title}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                aria-label="Close Set Destination Modal"
+                disabled={isSavingDest}
+                onClick={() => {
+                  triggerClickSound();
+                  setSetDestModalService(null);
+                  setSetDestError(null);
+                }}
+                className="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-4 h-4 text-slate-700" />
+              </button>
+            </div>
+
+            <p className="text-xs text-slate-600 leading-relaxed">
+              Type the exact gig address below. Your gig post will appear at that exact pin on the map for your seeker to navigate to.
+            </p>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                Gig Location Address
+              </label>
+              <input
+                type="text"
+                autoFocus
+                value={setDestQuery}
+                onChange={(e) => {
+                  setSetDestQuery(e.target.value);
+                  setSetDestCoords(null);
+                }}
+                placeholder="Type street, address, or landmark..."
+                className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-300 text-slate-900 placeholder-slate-400 text-sm focus:outline-none focus:ring-2 focus:ring-cyan-500"
+              />
+              {setDestResults.length > 0 && (
+                <div className="mt-1.5 rounded-xl bg-white border border-slate-200 shadow-lg overflow-hidden max-h-36 overflow-y-auto">
+                  {setDestResults.map((res) => (
+                    <button
+                      key={res.place_id}
+                      type="button"
+                      onClick={() => {
+                        triggerClickSound();
+                        setSetDestCoords({
+                          lat: parseFloat(res.lat),
+                          lng: parseFloat(res.lon),
+                          name: res.display_name.slice(0, 200),
+                        });
+                        setSetDestQuery(res.display_name);
+                        setSetDestResults([]);
+                      }}
+                      className="w-full text-left px-3 py-2 text-xs text-slate-800 hover:bg-cyan-50 border-b border-slate-100 last:border-none flex items-start gap-2 cursor-pointer"
+                    >
+                      <MapPin className="w-3.5 h-3.5 text-cyan-600 shrink-0 mt-0.5" />
+                      <span className="line-clamp-2">{res.display_name}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              <div className="flex gap-2 mt-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    triggerClickSound();
+                    void useMyLocationForForm('setDest');
+                  }}
+                  className="flex-1 py-2 px-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 border border-slate-200 text-slate-800 text-xs font-medium flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <LocateFixed className="w-3.5 h-3.5 text-cyan-600" />
+                  <span>My Location</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    triggerClickSound();
+                    const targetSrv = setDestModalService;
+                    setSetDestModalService(null);
+                    setPickingGigDestForActiveService(targetSrv);
+                  }}
+                  className="flex-1 py-2 px-2.5 rounded-xl bg-cyan-50 hover:bg-cyan-100 border border-cyan-200 text-cyan-800 text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <Crosshair className="w-3.5 h-3.5" />
+                  <span>Pick on Map</span>
+                </button>
+              </div>
+
+              {setDestCoords && (
+                <p className="mt-2 text-[11px] text-emerald-700 flex items-center gap-1 font-medium">
+                  <Check className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate">
+                    Pinned: {setDestCoords.name} ({setDestCoords.lat.toFixed(4)}°, {setDestCoords.lng.toFixed(4)}°)
+                  </span>
+                </p>
+              )}
+            </div>
+
+            {setDestError && (
+              <div className="rounded-xl bg-rose-50 border border-rose-200 px-3 py-2 text-xs text-rose-700 flex items-start gap-2">
+                <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                <span>{setDestError}</span>
+              </div>
+            )}
+
+            <button
+              type="submit"
+              disabled={isSavingDest}
+              className="w-full py-2.5 rounded-xl bg-cyan-600 hover:bg-cyan-700 disabled:opacity-60 text-white font-semibold text-sm flex items-center justify-center gap-2 cursor-pointer transition-colors"
+            >
+              {isSavingDest ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <MapPin className="w-4 h-4" />
+              )}
+              <span>{isSavingDest ? 'Pinning Location...' : 'Set Location & Pin Gig Post'}</span>
+            </button>
+          </form>
+        </div>
+      )}
+
       {/* Completion & Star Rating Congratulations Modal */}
-      {congratulationInfo && (
+      {congratulationInfo && (() => {
+        const liveSrv = congratulationInfo.serviceId
+          ? allServicesById.get(congratulationInfo.serviceId)
+          : undefined;
+        const boardRatingValue =
+          liveSrv && liveSrv.rating > 0
+            ? liveSrv.rating.toFixed(1)
+            : (congratulationInfo.serviceRating ?? congratulationInfo.stars).toFixed(1);
+        const boardRatingCount = liveSrv?.ratingCount ?? congratulationInfo.serviceRatingCount ?? 1;
+        const boardTitle = liveSrv?.title || congratulationInfo.serviceTitle || 'Live Seeker Board';
+        const isSeekerFlow = congratulationInfo.role === 'worker';
+
+        return (
         <div
           onClick={() => setCongratulationInfo(null)}
-          className="fixed inset-0 z-[1250] bg-slate-950/60 backdrop-blur-md flex items-center justify-center p-4"
+          className="fixed inset-0 z-[1250] bg-slate-950/65 backdrop-blur-md flex items-center justify-center p-4"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-sm rounded-3xl bg-gradient-to-br from-emerald-500/30 via-slate-900/85 to-amber-500/25 backdrop-blur-xl border border-white/30 shadow-2xl p-6 text-white text-center space-y-4"
+            className="w-full max-w-sm rounded-3xl bg-white border border-slate-200 shadow-2xl p-6 text-slate-900 text-center space-y-4 overflow-hidden"
           >
-            <div className="mx-auto w-14 h-14 rounded-full bg-amber-400/25 border border-amber-300/50 flex items-center justify-center shadow-lg">
-              <Trophy className="w-7 h-7 text-amber-300" />
+            <div className="mx-auto w-14 h-14 rounded-full bg-amber-50 border border-amber-200 flex items-center justify-center shadow-sm">
+              <Trophy className="w-7 h-7 text-amber-500" />
             </div>
 
             <div className="space-y-1">
-              <div className="inline-flex items-center gap-1 text-[11px] font-bold uppercase tracking-wider text-emerald-200">
-                <Sparkles className="w-3.5 h-3.5 text-amber-300" />
+              <div className="inline-flex items-center gap-1 text-[11px] font-bold uppercase tracking-wider text-emerald-700">
+                <Sparkles className="w-3.5 h-3.5 text-amber-500" />
                 <span>{congratulationInfo.contextLabel || 'Post Completed'}</span>
-                <Sparkles className="w-3.5 h-3.5 text-amber-300" />
+                <Sparkles className="w-3.5 h-3.5 text-amber-500" />
               </div>
-              <h2 className="text-xl font-bold text-white">{congratulationInfo.title}</h2>
-              <p className="text-xs text-white/85 leading-relaxed">{congratulationInfo.subtitle}</p>
+              <h2 className="text-xl font-bold text-slate-900">{congratulationInfo.title}</h2>
+              <p className="text-xs text-slate-600 leading-relaxed">{congratulationInfo.subtitle}</p>
             </div>
 
-            <div className="p-3.5 rounded-2xl bg-white/10 border border-white/20 space-y-2">
+            <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-2 relative">
               <div className="flex items-center justify-center gap-1.5">
                 {[1, 2, 3, 4, 5].map((star) => (
                   <Star
                     key={star}
-                    className={`w-6 h-6 ${
+                    className={`w-6 h-6 transition-transform duration-300 ${
                       star <= congratulationInfo.stars
-                        ? 'fill-amber-400 text-amber-400'
-                        : 'text-white/25'
+                        ? 'fill-amber-400 text-amber-400 scale-110 drop-shadow-sm'
+                        : 'text-slate-300'
                     }`}
                   />
                 ))}
               </div>
-              <p className="text-xs font-semibold text-amber-200">
+              <p className="text-xs font-semibold text-amber-700">
                 {congratulationInfo.stars} / 5 Star Rating
               </p>
               {congratulationInfo.comment && (
-                <p className="text-xs text-white/80 italic">"{congratulationInfo.comment}"</p>
+                <p className="text-xs text-slate-600 italic">&ldquo;{congratulationInfo.comment}&rdquo;</p>
+              )}
+
+              {isSeekerFlow && (
+                <div className="relative pt-3 mt-2 border-t border-slate-200">
+                  {/* Animated Stars Flowing Left (to Profile) & Right (to Live Seeker Board on Map) */}
+                  <div className="relative h-6 flex items-center justify-center pointer-events-none">
+                    {[0, 450, 900].map((delay) => (
+                      <React.Fragment key={delay}>
+                        <Star
+                          style={{ animationDelay: `${delay}ms` }}
+                          className="w-4 h-4 fill-amber-400 text-amber-400 absolute top-0 animate-star-flow-left drop-shadow"
+                        />
+                        <Star
+                          style={{ animationDelay: `${delay + 200}ms` }}
+                          className="w-4 h-4 fill-amber-400 text-amber-400 absolute top-0 animate-star-flow-right drop-shadow"
+                        />
+                      </React.Fragment>
+                    ))}
+                    <span className="text-[10px] font-semibold uppercase tracking-wider text-amber-700">
+                      Stars added to Profile &amp; Map Board
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2 mt-2">
+                    <div className="p-2.5 rounded-xl bg-white border border-amber-200 text-left animate-star-target-glow">
+                      <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-amber-700">
+                        <UserIcon className="w-3 h-3 shrink-0" />
+                        <span>Profile</span>
+                      </div>
+                      <div className="flex items-center gap-1 mt-1">
+                        <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-400 shrink-0" />
+                        <span className="text-xs font-bold text-slate-900">
+                          {averageRating || congratulationInfo.stars.toFixed(1)}
+                        </span>
+                        <span className="text-[10px] text-slate-500">
+                          ({myRatings.length + myServiceRatings.length})
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="p-2.5 rounded-xl bg-white border border-cyan-200 text-left animate-star-target-glow">
+                      <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-cyan-700">
+                        <MapPin className="w-3 h-3 shrink-0" />
+                        <span className="truncate">Seeker Board</span>
+                      </div>
+                      <div className="flex items-center gap-1 mt-1">
+                        <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-400 shrink-0" />
+                        <span className="text-xs font-bold text-slate-900">{boardRatingValue}</span>
+                        <span className="text-[10px] text-slate-500">({boardRatingCount})</span>
+                      </div>
+                      <p className="text-[9px] text-slate-500 truncate mt-0.5">{boardTitle}</p>
+                    </div>
+                  </div>
+                </div>
               )}
             </div>
 
+            {isSeekerFlow ? (
+              <div className="flex gap-2">
+                {congratulationInfo.serviceId && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      triggerClickSound();
+                      const targetId = congratulationInfo.serviceId!;
+                      const srv = allServicesById.get(targetId);
+                      setCongratulationInfo(null);
+                      setShowSeekersFullScreen(false);
+                      setActiveOverlay(null);
+                      if (srv && mapInstanceRef.current) {
+                        const lat = srv.providerLat ?? srv.lat;
+                        const lng = srv.providerLng ?? srv.lng;
+                        mapInstanceRef.current.setView([lat, lng], 16, { animate: true });
+                        setSelectedServiceId(srv.id);
+                      }
+                    }}
+                    className="flex-1 py-2.5 rounded-xl bg-cyan-600 hover:bg-cyan-700 text-white font-semibold text-xs cursor-pointer transition-colors"
+                  >
+                    View on Map
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    triggerClickSound();
+                    setCongratulationInfo(null);
+                    setShowSeekersFullScreen(false);
+                    setActiveOverlay('profile');
+                  }}
+                  className="flex-1 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 border border-slate-200 text-slate-800 font-semibold text-xs cursor-pointer transition-colors"
+                >
+                  Profile
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    triggerClickSound();
+                    setCongratulationInfo(null);
+                  }}
+                  className="flex-1 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-xs cursor-pointer transition-colors"
+                >
+                  Awesome!
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  triggerClickSound();
+                  setCongratulationInfo(null);
+                }}
+                className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-sm cursor-pointer transition-colors"
+              >
+                Awesome!
+              </button>
+            )}
+          </div>
+        </div>
+        );
+      })()}
+
+      {/* Cancel Gig Modal (Mutual Cancellation with Required Reason) */}
+      {cancelGigTarget && (
+        <div
+          onClick={() => {
+            if (!isSubmittingCancelGig) {
+              setCancelGigTarget(null);
+              setCancelGigError(null);
+            }
+          }}
+          className="fixed inset-0 z-[1400] bg-slate-950/60 backdrop-blur-md flex items-center justify-center p-4"
+        >
+          <form
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={handleCancelGig}
+            className="w-full max-w-sm rounded-3xl bg-white border border-slate-200 shadow-2xl p-6 text-slate-900 space-y-4"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <div className="w-8 h-8 rounded-full bg-rose-50 border border-rose-200 flex items-center justify-center shrink-0">
+                  <AlertCircle className="w-4 h-4 text-rose-600" />
+                </div>
+                <h2 className="text-base font-semibold text-slate-900">Cancel Gig</h2>
+              </div>
+              <button
+                type="button"
+                disabled={isSubmittingCancelGig}
+                onClick={() => {
+                  setCancelGigTarget(null);
+                  setCancelGigError(null);
+                }}
+                aria-label="Close cancel gig modal"
+                className="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-4 h-4 text-slate-700" />
+              </button>
+            </div>
+
+            <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200 space-y-0.5">
+              <p className="text-xs font-semibold text-slate-900 truncate">
+                {cancelGigTarget.service?.title ||
+                  cancelGigTarget.hireRequest?.serviceTitle ||
+                  'Active Gig'}
+              </p>
+              <p className="text-[11px] text-slate-600 truncate">
+                {cancelGigTarget.role === 'seeker'
+                  ? `Hired by ${cancelGigTarget.service?.hiredByUserName || cancelGigTarget.hireRequest?.hirerName || 'Client'}`
+                  : `Seeker: ${cancelGigTarget.service?.providerName || cancelGigTarget.hireRequest?.providerName || 'Provider'}`}
+              </p>
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="block text-xs font-semibold text-slate-800">
+                Reason for cancelling (required)
+              </label>
+              <textarea
+                rows={3}
+                required
+                maxLength={300}
+                value={cancelGigReason}
+                onChange={(e) => {
+                  setCancelGigReason(e.target.value);
+                  if (cancelGigError) setCancelGigError(null);
+                }}
+                placeholder={`Tell the ${
+                  cancelGigTarget.role === 'seeker' ? 'client' : 'seeker'
+                } why you need to cancel this gig...`}
+                className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-slate-900 placeholder-slate-400 text-sm focus:outline-none focus:ring-2 focus:ring-rose-500/30 resize-none"
+              />
+              <p className="text-[11px] text-slate-500 text-right">
+                {cancelGigReason.length}/300
+              </p>
+            </div>
+
+            {cancelGigError && (
+              <div className="rounded-xl bg-rose-50 border border-rose-200 px-3 py-2 text-xs text-rose-700 flex items-start gap-2">
+                <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                <span>{cancelGigError}</span>
+              </div>
+            )}
+
+            <div className="flex gap-2">
+              <button
+                type="button"
+                disabled={isSubmittingCancelGig}
+                onClick={() => {
+                  setCancelGigTarget(null);
+                  setCancelGigError(null);
+                }}
+                className="flex-1 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-sm cursor-pointer"
+              >
+                Keep Gig
+              </button>
+              <button
+                type="submit"
+                disabled={isSubmittingCancelGig || !cancelGigReason.trim()}
+                className="flex-1 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white font-semibold text-sm flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                {isSubmittingCancelGig && <Loader2 className="w-4 h-4 animate-spin" />}
+                <span>{isSubmittingCancelGig ? 'Cancelling...' : 'Confirm Cancel'}</span>
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Mutual Gig Cancelled Reason Popup (Shown in real-time to the other party) */}
+      {gigCancelNoticeInfo && (
+        <div
+          onClick={() => setGigCancelNoticeInfo(null)}
+          className="fixed inset-0 z-[1260] bg-slate-950/60 backdrop-blur-md flex items-center justify-center p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-sm rounded-3xl bg-white border border-rose-200 shadow-2xl p-6 text-slate-900 text-center space-y-4"
+          >
+            <div className="mx-auto w-12 h-12 rounded-full bg-rose-50 border border-rose-200 flex items-center justify-center">
+              <AlertCircle className="w-6 h-6 text-rose-600" />
+            </div>
+            <div className="space-y-1">
+              <p className="text-[11px] font-bold uppercase tracking-wider text-rose-600">
+                Gig Cancelled by {gigCancelNoticeInfo.cancelledByRole === 'seeker' ? 'Seeker' : 'User'}
+              </p>
+              <h2 className="text-lg font-bold text-slate-900">{gigCancelNoticeInfo.serviceTitle}</h2>
+              <p className="text-xs text-slate-600">
+                <span className="font-semibold text-slate-800">{gigCancelNoticeInfo.cancelledByName}</span> cancelled the gig and gave this reason:
+              </p>
+            </div>
+            <div className="p-3.5 rounded-2xl bg-rose-50 border border-rose-200 text-xs text-rose-900 italic">
+              &ldquo;{gigCancelNoticeInfo.reason}&rdquo;
+            </div>
             <button
               type="button"
               onClick={() => {
                 triggerClickSound();
-                setCongratulationInfo(null);
+                setGigCancelNoticeInfo(null);
               }}
-              className="w-full py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white font-semibold text-sm cursor-pointer transition-colors"
+              className="w-full py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-semibold text-sm cursor-pointer"
             >
-              Awesome!
+              Got it
             </button>
           </div>
         </div>
       )}
 
-      {/* Create Menu Overlay with See-Through Background Wallpaper */}
-      {activeOverlay !== null && (
+      {/* High-Priority Item Viewing Date Alarm Modal */}
+      {ringingViewingAlarm && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-[1500] bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-4"
+        >
+          <div className="w-full max-w-md rounded-3xl bg-white border-2 border-amber-400 shadow-[0_25px_60px_rgba(245,158,11,0.35)] p-6 text-slate-900 text-center space-y-4 animate-in zoom-in-95 duration-200">
+            <div className="relative mx-auto w-16 h-16 rounded-full bg-gradient-to-br from-amber-400 to-rose-500 flex items-center justify-center text-white shadow-lg animate-alarm-ring">
+              <BellRing className="w-8 h-8" />
+              <span className="absolute -top-1 -right-1 flex h-4 w-4">
+                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-rose-400 opacity-75"></span>
+                <span className="relative inline-flex rounded-full h-4 w-4 bg-rose-600"></span>
+              </span>
+            </div>
+
+            <div className="space-y-1">
+              <span className="inline-block px-3 py-1 rounded-full text-[11px] font-extrabold uppercase tracking-wider bg-amber-100 text-amber-900 border border-amber-300">
+                ⏰ Viewing Date Reminder
+              </span>
+              <h2 className="text-xl font-black text-slate-900 leading-tight">
+                Viewing Scheduled Today!
+              </h2>
+              <p className="text-sm font-semibold text-emerald-700">
+                {ringingViewingAlarm.viewDate} • {ringingViewingAlarm.viewTime}
+              </p>
+            </div>
+
+            <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 text-left space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-bold text-slate-900 truncate">
+                  {ringingViewingAlarm.listingTitle}
+                </span>
+                <span className="text-[10px] uppercase font-bold px-2 py-0.5 rounded-full bg-emerald-600 text-white shrink-0">
+                  Confirmed
+                </span>
+              </div>
+              <p className="text-xs text-slate-600">
+                {ringingViewingAlarm.sellerId === currentUser?.uid ? (
+                  <>
+                    Buyer: <span className="font-semibold text-slate-800">{ringingViewingAlarm.buyerName}</span>
+                  </>
+                ) : (
+                  <>
+                    Seller: <span className="font-semibold text-slate-800">{ringingViewingAlarm.sellerName}</span>
+                  </>
+                )}
+              </p>
+              {ringingViewingAlarm.note && (
+                <p className="text-[11px] text-slate-500 italic truncate">
+                  "{ringingViewingAlarm.note}"
+                </p>
+              )}
+            </div>
+
+            <div className="space-y-2 pt-1">
+              <button
+                type="button"
+                onClick={() => handleStopViewingAlarm(ringingViewingAlarm.id)}
+                className="w-full py-3 rounded-2xl bg-rose-600 hover:bg-rose-700 active:scale-95 text-white font-bold text-sm flex items-center justify-center gap-2 cursor-pointer shadow-md transition-all"
+              >
+                <VolumeX className="w-4 h-4" />
+                <span>Stop Alarm</span>
+              </button>
+
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => handleSnoozeViewingAlarm(ringingViewingAlarm.id)}
+                  className="flex-1 py-2.5 rounded-2xl bg-slate-100 hover:bg-slate-200 active:scale-95 text-slate-700 font-semibold text-xs flex items-center justify-center gap-1.5 cursor-pointer transition-all border border-slate-200"
+                >
+                  <Clock className="w-3.5 h-3.5" />
+                  <span>Snooze (5m)</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const v = ringingViewingAlarm;
+                    handleStopViewingAlarm(v.id);
+                    const targetListing = liveListingsById.get(v.listingId);
+                    if (targetListing) {
+                      setActiveItemRoute({
+                        id: targetListing.id,
+                        title: targetListing.title,
+                        locationName: targetListing.locationName,
+                        lat: targetListing.lat,
+                        lng: targetListing.lng,
+                      });
+                      mapInstanceRef.current?.setView([targetListing.lat, targetListing.lng], 16);
+                    }
+                  }}
+                  className="flex-1 py-2.5 rounded-2xl bg-emerald-600 hover:bg-emerald-700 active:scale-95 text-white font-semibold text-xs flex items-center justify-center gap-1.5 cursor-pointer transition-all shadow-xs"
+                >
+                  <Navigation className="w-3.5 h-3.5" />
+                  <span>Directions</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Arrival Close-by Emergency Numbers Popup (Hideable by both Seeker & User) */}
+      {emergencyPopup && !isEmergencyPopupHidden && activeOverlay === null && (() => {
+        const activeCode = emergencyCountry?.countryCode || userCountryCode || 'US';
+        const hotlines = getEmergencyHotlinesForCountry(activeCode);
+        const countryDisplay = emergencyCountry?.countryName || activeCode;
+        return (
+          <div
+            onClick={() => setIsEmergencyPopupHidden(true)}
+            className="fixed inset-0 z-[1240] bg-slate-950/45 backdrop-blur-sm flex items-center justify-center p-4"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-md rounded-3xl bg-white border border-rose-200 shadow-2xl p-5 text-slate-900 space-y-4 max-h-[85vh] overflow-y-auto"
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="w-11 h-11 rounded-2xl bg-rose-50 border border-rose-200 flex items-center justify-center shrink-0">
+                    <ShieldAlert className="w-6 h-6 text-rose-600" />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-[11px] font-bold uppercase tracking-wider text-rose-600">
+                      {emergencyPopup.role === 'seeker'
+                        ? 'Arrived at Destination'
+                        : `${emergencyPopup.partnerName} Arrived`}
+                    </p>
+                    <h2 className="text-base font-bold text-slate-900 truncate">
+                      Nearby Emergency Numbers
+                    </h2>
+                    <p className="text-xs text-slate-500 truncate">
+                      {emergencyPopup.locationName}
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    title="Hide Emergency Numbers"
+                    aria-label="Hide Emergency Numbers"
+                    onClick={() => {
+                      triggerClickSound();
+                      setIsEmergencyPopupHidden(true);
+                    }}
+                    className="px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 border border-slate-200 text-[11px] font-semibold text-slate-700 flex items-center gap-1 cursor-pointer"
+                  >
+                    <EyeOff className="w-3.5 h-3.5" />
+                    <span>Hide</span>
+                  </button>
+                  <button
+                    type="button"
+                    title="Dismiss Emergency Numbers"
+                    aria-label="Dismiss Emergency Numbers"
+                    onClick={() => {
+                      triggerClickSound();
+                      setEmergencyPopup(null);
+                      setIsEmergencyPopupHidden(false);
+                    }}
+                    className="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 flex items-center justify-center cursor-pointer"
+                  >
+                    <X className="w-4 h-4 text-slate-700" />
+                  </button>
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <div className="flex items-center justify-between text-xs text-slate-500">
+                  <span className="font-semibold text-slate-700">
+                    Local Emergency Hotlines
+                  </span>
+                  <span>{countryDisplay}</span>
+                </div>
+                <div className="space-y-2">
+                  {hotlines.map((hotline) => (
+                    <div
+                      key={hotline.id}
+                      className="p-3 rounded-2xl bg-rose-50/70 border border-rose-200 flex items-center justify-between gap-3"
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <div className="w-9 h-9 rounded-xl bg-white border border-rose-200 flex items-center justify-center shrink-0">
+                          {hotline.category === 'police' ? (
+                            <Siren className="w-4 h-4 text-blue-600" />
+                          ) : hotline.category === 'medical' ? (
+                            <Hospital className="w-4 h-4 text-rose-600" />
+                          ) : hotline.category === 'fire' ? (
+                            <Flame className="w-4 h-4 text-amber-600" />
+                          ) : (
+                            <ShieldAlert className="w-4 h-4 text-rose-600" />
+                          )}
+                        </div>
+                        <div className="min-w-0">
+                          <p className="text-xs font-semibold text-slate-900 truncate">
+                            {hotline.label}
+                          </p>
+                          <p className="text-sm font-bold text-rose-700 tabular-nums">
+                            {hotline.number}
+                          </p>
+                        </div>
+                      </div>
+                      <a
+                        href={`tel:${hotline.number}`}
+                        onClick={() => triggerClickSound()}
+                        className="px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold flex items-center gap-1.5 shrink-0 transition-colors"
+                      >
+                        <PhoneCall className="w-3.5 h-3.5" />
+                        <span>Call</span>
+                      </a>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div className="space-y-2 pt-1 border-t border-slate-200">
+                <div className="flex items-center justify-between text-xs text-slate-500">
+                  <span className="font-semibold text-slate-700">
+                    Close-by Stations &amp; Hospitals
+                  </span>
+                  {isLoadingNearbyEmergency && (
+                    <span className="flex items-center gap-1 text-slate-500">
+                      <Loader2 className="w-3 h-3 animate-spin" />
+                      <span>Searching...</span>
+                    </span>
+                  )}
+                </div>
+
+                {!isLoadingNearbyEmergency && nearbyEmergencyPlaces.length === 0 ? (
+                  <p className="text-xs text-slate-500 py-2">
+                    No nearby station phone numbers listed on the map; use the local emergency hotlines above for immediate assistance.
+                  </p>
+                ) : (
+                  <div className="space-y-2">
+                    {nearbyEmergencyPlaces.map((place) => {
+                      const callTarget = place.phone || hotlines[0]?.number || '112';
+                      const telHref = `tel:${callTarget.replace(/[^+\d]/g, '')}`;
+                      return (
+                        <div
+                          key={place.id}
+                          className="p-3 rounded-2xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-3"
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <div className="w-9 h-9 rounded-xl bg-white border border-slate-200 flex items-center justify-center shrink-0">
+                              {place.category === 'police' ? (
+                                <Siren className="w-4 h-4 text-blue-600" />
+                              ) : place.category === 'hospital' ? (
+                                <Hospital className="w-4 h-4 text-rose-600" />
+                              ) : (
+                                <Flame className="w-4 h-4 text-amber-600" />
+                              )}
+                            </div>
+                            <div className="min-w-0">
+                              <p className="text-xs font-semibold text-slate-900 truncate">
+                                {place.name}
+                              </p>
+                              <p className="text-[11px] text-slate-500 truncate">
+                                {place.category === 'police'
+                                  ? 'Police'
+                                  : place.category === 'hospital'
+                                  ? 'Hospital'
+                                  : 'Fire Station'}{' '}
+                                · {formatDistance(place.distanceMeters)}
+                                {place.phone ? ` · ${place.phone}` : ''}
+                              </p>
+                              {place.address && (
+                                <p className="text-[10px] text-slate-400 truncate">
+                                  {place.address}
+                                </p>
+                              )}
+                            </div>
+                          </div>
+                          <a
+                            href={telHref}
+                            onClick={() => triggerClickSound()}
+                            className="px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-[11px] font-semibold flex items-center gap-1 shrink-0 transition-colors"
+                          >
+                            <PhoneCall className="w-3 h-3" />
+                            <span>{place.phone ? 'Call' : callTarget}</span>
+                          </a>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* Create Menu & Feature Overlays (Solid White) */}
+      {activeOverlay !== null && activeOverlay !== 'profile' && (
         <div
           onClick={() => setActiveOverlay(null)}
           className="fixed inset-0 z-[1100] bg-slate-950/45 backdrop-blur-md flex items-center justify-center p-4 transition-all overflow-y-auto"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md rounded-3xl bg-white/20 backdrop-blur-xl border border-white/30 shadow-2xl p-6 text-white max-h-[90vh] overflow-y-auto"
+            className="relative w-full max-w-md rounded-3xl bg-white border border-slate-200 shadow-2xl p-6 text-slate-900 max-h-[90vh] overflow-y-auto"
           >
+            <FloatingToolsWallpaper />
+            <div className="relative z-10">
             {activeOverlay === 'menu' && (
               <>
                 <div className="flex items-center justify-between mb-5">
-                  <h2 className="text-base font-semibold tracking-tight text-white">Menu</h2>
+                  <h2 className="text-base font-bold tracking-tight text-slate-900">Menu</h2>
                   <button
+                    type="button"
                     onClick={() => {
                       triggerClickSound();
                       setActiveOverlay(null);
                     }}
-                    aria-label="Close menu"
-                    className="w-8 h-8 rounded-full bg-white/15 hover:bg-white/25 flex items-center justify-center transition-colors cursor-pointer"
+                    aria-label="Back to Map"
+                    className="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 flex items-center justify-center transition-colors cursor-pointer"
                   >
-                    <X className="w-4 h-4 text-white" />
+                    <ArrowLeft className="w-4 h-4 text-slate-700" />
                   </button>
                 </div>
 
-                <div className="grid grid-cols-3 gap-x-4 gap-y-5 py-2">
+                <div className="grid grid-cols-3 gap-3 py-1">
                   <button
                     type="button"
                     onClick={() =>
                       handleMenuFeatureClick(() => {
+                        setShowBuyApplicantsFullScreen(false);
+                        setShowSeekersFullScreen(false);
                         setFormError(null);
                         setActiveOverlay('post');
                       })
                     }
-                    className="flex flex-col items-center justify-center gap-1.5 p-2 min-h-[44px] bg-transparent outline-none focus:outline-none transition-transform hover:scale-105 active:scale-95 cursor-pointer"
+                    className="flex flex-col items-center justify-center gap-1.5 p-3 min-h-[82px] rounded-2xl bg-white hover:bg-slate-50 border border-slate-200 shadow-sm outline-none focus:outline-none transition-all hover:scale-[1.02] active:scale-95 cursor-pointer"
                   >
-                    <div className="w-12 h-12 flex items-center justify-center">
+                    <div className="w-10 h-10 rounded-full bg-rose-50 border border-rose-200 flex items-center justify-center">
                       <PenSquare
-                        className="w-7 h-7 text-rose-400 drop-shadow-sm"
-                        fill="currentColor"
-                        fillOpacity={0.28}
-                        strokeWidth={1.85}
+                        className="w-5 h-5 text-rose-600"
+                        strokeWidth={2}
                       />
                     </div>
-                    <span className="text-xs font-medium text-white text-center">Create Post</span>
+                    <span className="text-xs font-semibold text-slate-800 text-center">Create Post</span>
                   </button>
 
                   <button
                     type="button"
                     onClick={() =>
                       handleMenuFeatureClick(() => {
+                        setShowBuyApplicantsFullScreen(false);
+                        setShowSeekersFullScreen(false);
                         setFormError(null);
                         setActiveOverlay('sell');
                       })
                     }
-                    className="flex flex-col items-center justify-center gap-1.5 p-2 min-h-[44px] bg-transparent outline-none focus:outline-none transition-transform hover:scale-105 active:scale-95 cursor-pointer"
+                    className="flex flex-col items-center justify-center gap-1.5 p-3 min-h-[82px] rounded-2xl bg-white hover:bg-slate-50 border border-slate-200 shadow-sm outline-none focus:outline-none transition-all hover:scale-[1.02] active:scale-95 cursor-pointer"
                   >
-                    <div className="w-12 h-12 flex items-center justify-center">
+                    <div className="w-10 h-10 rounded-full bg-emerald-50 border border-emerald-200 flex items-center justify-center">
                       <Tag
-                        className="w-7 h-7 text-emerald-400 drop-shadow-sm"
-                        fill="currentColor"
-                        fillOpacity={0.28}
-                        strokeWidth={1.85}
+                        className="w-5 h-5 text-emerald-600"
+                        strokeWidth={2}
                       />
                     </div>
-                    <span className="text-xs font-medium text-white text-center">Sell item</span>
+                    <span className="text-xs font-semibold text-slate-800 text-center">Sell item</span>
                   </button>
 
                   <button
                     type="button"
                     onClick={() =>
                       handleMenuFeatureClick(() => {
+                        setShowBuyApplicantsFullScreen(false);
+                        setShowSeekersFullScreen(false);
+                        setMarketplaceSelectedListingId(null);
+                        setActiveOverlay(null);
+                        setShowMarketplaceFullScreen(true);
+                      })
+                    }
+                    className="relative flex flex-col items-center justify-center gap-1.5 p-3 min-h-[82px] rounded-2xl bg-white hover:bg-slate-50 border border-slate-200 shadow-sm outline-none focus:outline-none transition-all hover:scale-[1.02] active:scale-95 cursor-pointer"
+                  >
+                    <div className="relative w-10 h-10 rounded-full bg-sky-50 border border-sky-200 flex items-center justify-center">
+                      <Store
+                        className="w-5 h-5 text-sky-600"
+                        strokeWidth={2}
+                      />
+                      {liveListings.length > 0 && (
+                        <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-blue-600 text-white text-[10px] font-bold flex items-center justify-center border border-white tabular-nums">
+                          {liveListings.length}
+                        </span>
+                      )}
+                    </div>
+                    <span className="text-xs font-semibold text-slate-800 text-center">Marketplace</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleMenuFeatureClick(() => {
+                        setShowBuyApplicantsFullScreen(false);
+                        setShowSeekersFullScreen(false);
                         setActiveOverlay('profile');
                       })
                     }
-                    className="flex flex-col items-center justify-center gap-1.5 p-2 min-h-[44px] bg-transparent outline-none focus:outline-none transition-transform hover:scale-105 active:scale-95 cursor-pointer"
+                    className="flex flex-col items-center justify-center gap-1.5 p-3 min-h-[82px] rounded-2xl bg-white hover:bg-slate-50 border border-slate-200 shadow-sm outline-none focus:outline-none transition-all hover:scale-[1.02] active:scale-95 cursor-pointer"
                   >
-                    <div className="w-12 h-12 flex items-center justify-center">
+                    <div className="w-10 h-10 rounded-full bg-blue-50 border border-blue-200 flex items-center justify-center">
                       {effectiveSelfie ? (
                         <img
                           src={effectiveSelfie}
                           alt="Profile selfie"
                           referrerPolicy="no-referrer"
-                          className="w-9 h-9 rounded-full object-cover border-2 border-blue-400"
+                          className="w-9 h-9 rounded-full object-cover border-2 border-blue-500"
                         />
                       ) : (
                         <UserIcon
-                          className="w-7 h-7 text-blue-400 drop-shadow-sm"
-                          fill="currentColor"
-                          fillOpacity={0.28}
-                          strokeWidth={1.85}
+                          className="w-5 h-5 text-blue-600"
+                          strokeWidth={2}
                         />
                       )}
                     </div>
-                    <span className="text-xs font-medium text-white text-center">Profile</span>
+                    <span className="text-xs font-semibold text-slate-800 text-center">Profile</span>
                   </button>
 
                   <button
                     type="button"
                     onClick={() =>
                       handleMenuFeatureClick(() => {
+                        setShowBuyApplicantsFullScreen(false);
                         setActiveOverlay(null);
                         setShowSeekersFullScreen(true);
                       })
                     }
-                    className="flex flex-col items-center justify-center gap-1.5 p-2 min-h-[44px] bg-transparent outline-none focus:outline-none transition-transform hover:scale-105 active:scale-95 cursor-pointer"
+                    className="flex flex-col items-center justify-center gap-1.5 p-3 min-h-[82px] rounded-2xl bg-white hover:bg-slate-50 border border-slate-200 shadow-sm outline-none focus:outline-none transition-all hover:scale-[1.02] active:scale-95 cursor-pointer"
                   >
-                    <div className="w-12 h-12 flex items-center justify-center">
-                      <SeekerLogo className="w-7 h-7 text-cyan-400 drop-shadow-sm" filled />
+                    <div className="w-10 h-10 rounded-full bg-cyan-50 border border-cyan-200 flex items-center justify-center">
+                      <SeekerLogo className="w-5 h-5 text-cyan-600" filled />
                     </div>
-                    <span className="text-xs font-medium text-white text-center">Seekers</span>
+                    <span className="text-xs font-semibold text-slate-800 text-center">Seekers</span>
                   </button>
 
                   <button
                     type="button"
                     onClick={() =>
                       handleMenuFeatureClick(() => {
+                        setShowBuyApplicantsFullScreen(false);
+                        setShowSeekersFullScreen(false);
                         setHistoryFilter('all');
                         setActiveOverlay('history');
                       })
                     }
-                    className="flex flex-col items-center justify-center gap-1.5 p-2 min-h-[44px] bg-transparent outline-none focus:outline-none transition-transform hover:scale-105 active:scale-95 cursor-pointer"
+                    className="flex flex-col items-center justify-center gap-1.5 p-3 min-h-[82px] rounded-2xl bg-white hover:bg-slate-50 border border-slate-200 shadow-sm outline-none focus:outline-none transition-all hover:scale-[1.02] active:scale-95 cursor-pointer"
                   >
-                    <div className="w-12 h-12 flex items-center justify-center">
+                    <div className="w-10 h-10 rounded-full bg-indigo-50 border border-indigo-200 flex items-center justify-center">
                       <History
-                        className="w-7 h-7 text-indigo-400 drop-shadow-sm"
-                        fill="currentColor"
-                        fillOpacity={0.24}
-                        strokeWidth={1.85}
+                        className="w-5 h-5 text-indigo-600"
+                        strokeWidth={2}
                       />
                     </div>
-                    <span className="text-xs font-medium text-white text-center">History</span>
+                    <span className="text-xs font-semibold text-slate-800 text-center">History</span>
                   </button>
 
                   <button
@@ -10840,48 +14162,48 @@ export default function App() {
                     onClick={() =>
                       handleMenuFeatureClick(() => {
                         setActiveOverlay(null);
+                        setShowSeekersFullScreen(false);
                         setActiveBuyChatRequestId(null);
+                        setActiveServiceChatRequestId(null);
                         setContactSearchQuery('');
                         setBuyChatError(null);
                         setShowBuyApplicantsFullScreen(true);
                       })
                     }
-                    className="relative flex flex-col items-center justify-center gap-1.5 p-2 min-h-[44px] bg-transparent outline-none focus:outline-none transition-transform hover:scale-105 active:scale-95 cursor-pointer"
+                    className="relative flex flex-col items-center justify-center gap-1.5 p-3 min-h-[82px] rounded-2xl bg-white hover:bg-slate-50 border border-slate-200 shadow-sm outline-none focus:outline-none transition-all hover:scale-[1.02] active:scale-95 cursor-pointer"
                   >
-                    <div className="relative w-12 h-12 flex items-center justify-center">
+                    <div className="relative w-10 h-10 rounded-full bg-sky-50 border border-sky-200 flex items-center justify-center">
                       <MessageCircle
-                        className="w-7 h-7 text-sky-400 drop-shadow-sm"
-                        fill="currentColor"
-                        fillOpacity={0.28}
-                        strokeWidth={1.85}
+                        className="w-5 h-5 text-sky-600"
+                        strokeWidth={2}
                       />
-                      {pendingIncomingBuyRequests.length > 0 && (
-                        <span className="absolute top-0.5 right-0.5 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-500 text-white text-[10px] font-bold flex items-center justify-center border border-white/70">
-                          {pendingIncomingBuyRequests.length}
+                      {pendingIncomingBuyRequests.length + pendingIncomingHireRequests.length > 0 && (
+                        <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-500 text-white text-[10px] font-bold flex items-center justify-center border border-white">
+                          {pendingIncomingBuyRequests.length + pendingIncomingHireRequests.length}
                         </span>
                       )}
                     </div>
-                    <span className="text-xs font-medium text-white text-center">Chat</span>
+                    <span className="text-xs font-semibold text-slate-800 text-center">Chat</span>
                   </button>
 
                   <button
                     type="button"
                     onClick={() =>
                       handleMenuFeatureClick(() => {
+                        setShowBuyApplicantsFullScreen(false);
+                        setShowSeekersFullScreen(false);
                         setActiveOverlay('settings');
                       })
                     }
-                    className="col-start-2 flex flex-col items-center justify-center gap-1.5 p-2 min-h-[44px] bg-transparent outline-none focus:outline-none transition-transform hover:scale-105 active:scale-95 cursor-pointer"
+                    className="flex flex-col items-center justify-center gap-1.5 p-3 min-h-[82px] rounded-2xl bg-white hover:bg-slate-50 border border-slate-200 shadow-sm outline-none focus:outline-none transition-all hover:scale-[1.02] active:scale-95 cursor-pointer"
                   >
-                    <div className="w-12 h-12 flex items-center justify-center">
+                    <div className="w-10 h-10 rounded-full bg-amber-50 border border-amber-200 flex items-center justify-center">
                       <Settings
-                        className="w-7 h-7 text-amber-400 drop-shadow-sm"
-                        fill="currentColor"
-                        fillOpacity={0.26}
-                        strokeWidth={1.85}
+                        className="w-5 h-5 text-amber-600"
+                        strokeWidth={2}
                       />
                     </div>
-                    <span className="text-xs font-medium text-white text-center">Settings</span>
+                    <span className="text-xs font-semibold text-slate-800 text-center">Settings</span>
                   </button>
                 </div>
               </>
@@ -10896,21 +14218,13 @@ export default function App() {
                       triggerClickSound();
                       setActiveOverlay('menu');
                     }}
-                    className="w-8 h-8 rounded-full bg-white/15 hover:bg-white/25 flex items-center justify-center cursor-pointer"
+                    aria-label="Back to Menu"
+                    className="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 flex items-center justify-center cursor-pointer"
                   >
-                    <ArrowLeft className="w-4 h-4 text-white" />
+                    <ArrowLeft className="w-4 h-4 text-slate-700" />
                   </button>
-                  <h2 className="text-base font-semibold text-white">Create Post</h2>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      triggerClickSound();
-                      setActiveOverlay(null);
-                    }}
-                    className="w-8 h-8 rounded-full bg-white/15 hover:bg-white/25 flex items-center justify-center cursor-pointer"
-                  >
-                    <X className="w-4 h-4 text-white" />
-                  </button>
+                  <h2 className="text-base font-bold text-slate-900">Create Post</h2>
+                  <div className="w-8" />
                 </div>
 
                 {!currentUser ? (
@@ -10920,7 +14234,7 @@ export default function App() {
                 ) : (
                   <form onSubmit={handlePublishPost} className="space-y-3">
                     <div>
-                      <label className="block text-xs font-medium text-white/80 mb-1">
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
                         Describe the post
                       </label>
                       <textarea
@@ -10930,12 +14244,12 @@ export default function App() {
                         value={postDescription}
                         onChange={(e) => setPostDescription(e.target.value)}
                         placeholder="Describe what you need done or are posting about..."
-                        className="w-full px-3.5 py-2.5 rounded-xl bg-white/15 border border-white/25 text-white placeholder-white/60 text-sm focus:outline-none focus:ring-2 focus:ring-white/40 resize-none"
+                        className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 focus:bg-white border border-slate-200 text-slate-900 placeholder-slate-400 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/30 resize-none"
                       />
                     </div>
 
                     <div>
-                      <label className="block text-xs font-medium text-white/80 mb-1">
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
                         Location of post (shows on map)
                       </label>
                       <div className="relative">
@@ -10947,10 +14261,10 @@ export default function App() {
                             setPostCoords(null);
                           }}
                           placeholder="Search address, area, or pick below..."
-                          className="w-full px-3.5 py-2.5 rounded-xl bg-white/15 border border-white/25 text-white placeholder-white/60 text-sm focus:outline-none focus:ring-2 focus:ring-white/40"
+                          className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 focus:bg-white border border-slate-200 text-slate-900 placeholder-slate-400 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/30"
                         />
                         {postLocationResults.length > 0 && (
-                          <div className="mt-1.5 rounded-xl bg-slate-900/95 border border-white/20 overflow-hidden max-h-36 overflow-y-auto">
+                          <div className="mt-1.5 rounded-xl bg-white border border-slate-200 shadow-lg overflow-hidden max-h-36 overflow-y-auto">
                             {postLocationResults.map((res) => (
                               <button
                                 key={res.place_id}
@@ -10964,9 +14278,9 @@ export default function App() {
                                   setPostLocationQuery(res.display_name);
                                   setPostLocationResults([]);
                                 }}
-                                className="w-full text-left px-3 py-2 text-xs text-white/90 hover:bg-white/15 border-b border-white/10 last:border-none flex items-start gap-2 cursor-pointer"
+                                className="w-full text-left px-3 py-2 text-xs text-slate-800 hover:bg-slate-50 border-b border-slate-100 last:border-none flex items-start gap-2 cursor-pointer"
                               >
-                                <MapPin className="w-3.5 h-3.5 text-rose-400 shrink-0 mt-0.5" />
+                                <MapPin className="w-3.5 h-3.5 text-rose-500 shrink-0 mt-0.5" />
                                 <span className="line-clamp-2">{res.display_name}</span>
                               </button>
                             ))}
@@ -10978,9 +14292,9 @@ export default function App() {
                         <button
                           type="button"
                           onClick={() => void useMyLocationForForm('post')}
-                          className="flex-1 py-1.5 px-2.5 rounded-xl bg-white/15 hover:bg-white/25 border border-white/20 text-xs font-medium flex items-center justify-center gap-1.5 cursor-pointer"
+                          className="flex-1 py-1.5 px-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 border border-slate-200 text-slate-800 text-xs font-medium flex items-center justify-center gap-1.5 cursor-pointer"
                         >
-                          <LocateFixed className="w-3.5 h-3.5" />
+                          <LocateFixed className="w-3.5 h-3.5 text-blue-600" />
                           <span>My Location</span>
                         </button>
                         <button
@@ -10989,14 +14303,14 @@ export default function App() {
                             setPickingFor('post');
                             setActiveOverlay(null);
                           }}
-                          className="flex-1 py-1.5 px-2.5 rounded-xl bg-white/15 hover:bg-white/25 border border-white/20 text-xs font-medium flex items-center justify-center gap-1.5 cursor-pointer"
+                          className="flex-1 py-1.5 px-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 border border-slate-200 text-slate-800 text-xs font-medium flex items-center justify-center gap-1.5 cursor-pointer"
                         >
-                          <Crosshair className="w-3.5 h-3.5" />
+                          <Crosshair className="w-3.5 h-3.5 text-blue-600" />
                           <span>Pick on Map</span>
                         </button>
                       </div>
                       {postCoords && (
-                        <p className="mt-1 text-[11px] text-emerald-200 flex items-center gap-1">
+                        <p className="mt-1 text-[11px] text-emerald-700 font-medium flex items-center gap-1">
                           <Check className="w-3 h-3" />
                           <span>
                             Pinned: {postCoords.lat.toFixed(4)}°, {postCoords.lng.toFixed(4)}°
@@ -11006,7 +14320,7 @@ export default function App() {
                     </div>
 
                     <div>
-                      <label className="block text-xs font-medium text-white/80 mb-1">
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
                         Experiences needed
                       </label>
                       <input
@@ -11016,12 +14330,12 @@ export default function App() {
                         value={postExperiences}
                         onChange={(e) => setPostExperiences(e.target.value)}
                         placeholder="e.g. 2+ years carpentry, own tools..."
-                        className="w-full px-3.5 py-2.5 rounded-xl bg-white/15 border border-white/25 text-white placeholder-white/60 text-sm focus:outline-none focus:ring-2 focus:ring-white/40"
+                        className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 focus:bg-white border border-slate-200 text-slate-900 placeholder-slate-400 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/30"
                       />
                     </div>
 
                     <div>
-                      <label className="block text-xs font-medium text-white/80 mb-1">Budget</label>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">Budget</label>
                       <input
                         type="text"
                         required
@@ -11029,39 +14343,39 @@ export default function App() {
                         value={postBudget}
                         onChange={(e) => setPostBudget(e.target.value)}
                         placeholder={`e.g. ${formatCurrencySample(150, userCurrency, userCountryCode)}`}
-                        className="w-full px-3.5 py-2.5 rounded-xl bg-white/15 border border-white/25 text-white placeholder-white/60 text-sm focus:outline-none focus:ring-2 focus:ring-white/40"
+                        className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 focus:bg-white border border-slate-200 text-slate-900 placeholder-slate-400 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/30"
                       />
                     </div>
 
                     <div className="grid grid-cols-2 gap-2.5">
                       <div>
-                        <label className="block text-xs font-medium text-white/80 mb-1">Date</label>
+                        <label className="block text-xs font-semibold text-slate-700 mb-1">Date</label>
                         <input
                           type="date"
                           required
                           value={postDate}
                           onChange={(e) => setPostDate(e.target.value)}
-                          className="w-full px-3 py-2 rounded-xl bg-white/15 border border-white/25 text-white text-sm focus:outline-none focus:ring-2 focus:ring-white/40"
+                          className="w-full px-3 py-2 rounded-xl bg-slate-50 focus:bg-white border border-slate-200 text-slate-900 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/30"
                         />
                       </div>
                       <div>
-                        <label className="block text-xs font-medium text-white/80 mb-1">Time</label>
+                        <label className="block text-xs font-semibold text-slate-700 mb-1">Time</label>
                         <input
                           type="time"
                           required
                           value={postTime}
                           onChange={(e) => setPostTime(e.target.value)}
-                          className="w-full px-3 py-2 rounded-xl bg-white/15 border border-white/25 text-white text-sm focus:outline-none focus:ring-2 focus:ring-white/40"
+                          className="w-full px-3 py-2 rounded-xl bg-slate-50 focus:bg-white border border-slate-200 text-slate-900 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/30"
                         />
                       </div>
                     </div>
 
-                    {formError && <p className="text-xs text-rose-200">{formError}</p>}
+                    {formError && <p className="text-xs text-rose-600">{formError}</p>}
 
                     <button
                       type="submit"
                       disabled={isSubmitting}
-                      className="w-full py-2.5 rounded-xl bg-rose-500 hover:bg-rose-600 disabled:opacity-60 text-white font-semibold text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                      className="w-full py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 disabled:opacity-60 text-white font-semibold text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer"
                     >
                       <Check className="w-4 h-4" />
                       <span>{isSubmitting ? 'Publishing...' : 'Publish Live to Map'}</span>
@@ -11080,21 +14394,13 @@ export default function App() {
                       triggerClickSound();
                       setActiveOverlay('menu');
                     }}
-                    className="w-8 h-8 rounded-full bg-white/15 hover:bg-white/25 flex items-center justify-center cursor-pointer"
+                    aria-label="Back to Menu"
+                    className="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 flex items-center justify-center cursor-pointer"
                   >
-                    <ArrowLeft className="w-4 h-4 text-white" />
+                    <ArrowLeft className="w-4 h-4 text-slate-700" />
                   </button>
-                  <h2 className="text-base font-semibold text-white">Sell item</h2>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      triggerClickSound();
-                      setActiveOverlay(null);
-                    }}
-                    className="w-8 h-8 rounded-full bg-white/15 hover:bg-white/25 flex items-center justify-center cursor-pointer"
-                  >
-                    <X className="w-4 h-4 text-white" />
-                  </button>
+                  <h2 className="text-base font-bold text-slate-900">Sell item</h2>
+                  <div className="w-8" />
                 </div>
 
                 {!currentUser ? (
@@ -11110,7 +14416,7 @@ export default function App() {
                       value={itemTitle}
                       onChange={(e) => setItemTitle(e.target.value)}
                       placeholder="Item name..."
-                      className="w-full px-3.5 py-2.5 rounded-xl bg-white/15 border border-white/25 text-white placeholder-white/60 text-sm focus:outline-none focus:ring-2 focus:ring-white/40"
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 focus:bg-white border border-slate-200 text-slate-900 placeholder-slate-400 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500/30"
                     />
                     <input
                       type="text"
@@ -11119,7 +14425,7 @@ export default function App() {
                       value={itemPrice}
                       onChange={(e) => setItemPrice(e.target.value)}
                       placeholder={`Price (e.g. ${formatCurrencySample(25, userCurrency, userCountryCode)})`}
-                      className="w-full px-3.5 py-2.5 rounded-xl bg-white/15 border border-white/25 text-white placeholder-white/60 text-sm focus:outline-none focus:ring-2 focus:ring-white/40"
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 focus:bg-white border border-slate-200 text-slate-900 placeholder-slate-400 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500/30"
                     />
                     <textarea
                       rows={2}
@@ -11127,7 +14433,7 @@ export default function App() {
                       value={itemDescription}
                       onChange={(e) => setItemDescription(e.target.value)}
                       placeholder="Item details..."
-                      className="w-full px-3.5 py-2.5 rounded-xl bg-white/15 border border-white/25 text-white placeholder-white/60 text-sm focus:outline-none focus:ring-2 focus:ring-white/40 resize-none"
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 focus:bg-white border border-slate-200 text-slate-900 placeholder-slate-400 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500/30 resize-none"
                     />
 
                     {/* Device Item Images Selection */}
@@ -11147,12 +14453,12 @@ export default function App() {
                           itemImageInputRef.current?.click();
                         }}
                         disabled={itemImages.length >= 4 || isProcessingItemImages}
-                        className="w-full py-2.5 px-3.5 rounded-xl bg-white/15 hover:bg-white/25 disabled:opacity-55 border border-dashed border-white/35 text-xs font-medium text-white flex items-center justify-center gap-2 cursor-pointer transition-colors"
+                        className="w-full py-2.5 px-3.5 rounded-xl bg-slate-50 hover:bg-slate-100 disabled:opacity-55 border border-dashed border-slate-300 text-xs font-medium text-slate-700 flex items-center justify-center gap-2 cursor-pointer transition-colors"
                       >
                         {isProcessingItemImages ? (
                           <Loader2 className="w-4 h-4 animate-spin" />
                         ) : (
-                          <ImagePlus className="w-4 h-4 text-emerald-300" />
+                          <ImagePlus className="w-4 h-4 text-emerald-600" />
                         )}
                         <span>
                           {isProcessingItemImages
@@ -11168,7 +14474,7 @@ export default function App() {
                           {itemImages.map((imgUrl, idx) => (
                             <div
                               key={`item-preview-${idx}`}
-                              className="relative aspect-square rounded-xl overflow-hidden border border-white/30 bg-slate-900/40"
+                              className="relative aspect-square rounded-xl overflow-hidden border border-slate-200 bg-slate-100"
                             >
                               <img
                                 src={imgUrl}
@@ -11182,7 +14488,7 @@ export default function App() {
                                   triggerClickSound();
                                   setItemImages((prev) => prev.filter((_, i) => i !== idx));
                                 }}
-                                className="absolute top-1 right-1 w-5 h-5 rounded-full bg-slate-950/75 hover:bg-rose-600 text-white flex items-center justify-center cursor-pointer transition-colors"
+                                className="absolute top-1 right-1 w-5 h-5 rounded-full bg-white hover:bg-rose-600 text-slate-800 hover:text-white border border-slate-200 flex items-center justify-center cursor-pointer transition-colors shadow-sm"
                               >
                                 <X className="w-3 h-3" />
                               </button>
@@ -11201,10 +14507,10 @@ export default function App() {
                           setItemCoords(null);
                         }}
                         placeholder="Item pickup location..."
-                        className="w-full px-3.5 py-2.5 rounded-xl bg-white/15 border border-white/25 text-white placeholder-white/60 text-sm focus:outline-none focus:ring-2 focus:ring-white/40"
+                        className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 focus:bg-white border border-slate-200 text-slate-900 placeholder-slate-400 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500/30"
                       />
                       {itemLocationResults.length > 0 && (
-                        <div className="mt-1.5 rounded-xl bg-slate-900/95 border border-white/20 overflow-hidden max-h-32 overflow-y-auto">
+                        <div className="mt-1.5 rounded-xl bg-white border border-slate-200 shadow-lg overflow-hidden max-h-32 overflow-y-auto">
                           {itemLocationResults.map((res) => (
                             <button
                               key={res.place_id}
@@ -11218,9 +14524,9 @@ export default function App() {
                                 setItemLocationQuery(res.display_name);
                                 setItemLocationResults([]);
                               }}
-                              className="w-full text-left px-3 py-2 text-xs text-white/90 hover:bg-white/15 border-b border-white/10 last:border-none flex items-start gap-2 cursor-pointer"
+                              className="w-full text-left px-3 py-2 text-xs text-slate-800 hover:bg-slate-50 border-b border-slate-100 last:border-none flex items-start gap-2 cursor-pointer"
                             >
-                              <MapPin className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" />
+                              <MapPin className="w-3.5 h-3.5 text-emerald-600 shrink-0 mt-0.5" />
                               <span className="line-clamp-2">{res.display_name}</span>
                             </button>
                           ))}
@@ -11230,9 +14536,9 @@ export default function App() {
                         <button
                           type="button"
                           onClick={() => void useMyLocationForForm('sell')}
-                          className="flex-1 py-1.5 px-2.5 rounded-xl bg-white/15 hover:bg-white/25 border border-white/20 text-xs font-medium flex items-center justify-center gap-1.5 cursor-pointer"
+                          className="flex-1 py-1.5 px-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 border border-slate-200 text-slate-800 text-xs font-medium flex items-center justify-center gap-1.5 cursor-pointer"
                         >
-                          <LocateFixed className="w-3.5 h-3.5" />
+                          <LocateFixed className="w-3.5 h-3.5 text-emerald-600" />
                           <span>My Location</span>
                         </button>
                         <button
@@ -11241,20 +14547,20 @@ export default function App() {
                             setPickingFor('sell');
                             setActiveOverlay(null);
                           }}
-                          className="flex-1 py-1.5 px-2.5 rounded-xl bg-white/15 hover:bg-white/25 border border-white/20 text-xs font-medium flex items-center justify-center gap-1.5 cursor-pointer"
+                          className="flex-1 py-1.5 px-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 border border-slate-200 text-slate-800 text-xs font-medium flex items-center justify-center gap-1.5 cursor-pointer"
                         >
-                          <Crosshair className="w-3.5 h-3.5" />
+                          <Crosshair className="w-3.5 h-3.5 text-emerald-600" />
                           <span>Pick on Map</span>
                         </button>
                       </div>
                     </div>
 
-                    {formError && <p className="text-xs text-rose-200">{formError}</p>}
+                    {formError && <p className="text-xs text-rose-600">{formError}</p>}
 
                     <button
                       type="submit"
                       disabled={isSubmitting}
-                      className="w-full py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-600 disabled:opacity-60 text-white font-semibold text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                      className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white font-semibold text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer"
                     >
                       <Check className="w-4 h-4" />
                       <span>{isSubmitting ? 'Publishing...' : 'List Item on Map'}</span>
@@ -11273,23 +14579,15 @@ export default function App() {
                       triggerClickSound();
                       setActiveOverlay('menu');
                     }}
-                    className="w-8 h-8 rounded-full bg-white/15 hover:bg-white/25 flex items-center justify-center cursor-pointer shrink-0"
+                    aria-label="Back to Menu"
+                    className="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 flex items-center justify-center cursor-pointer shrink-0"
                   >
-                    <ArrowLeft className="w-4 h-4 text-white" />
+                    <ArrowLeft className="w-4 h-4 text-slate-700" />
                   </button>
-                  <h2 className="text-base font-semibold text-white">
+                  <h2 className="text-base font-bold text-slate-900">
                     History{currentUser ? ` (${userHistoryItems.length})` : ''}
                   </h2>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      triggerClickSound();
-                      setActiveOverlay(null);
-                    }}
-                    className="w-8 h-8 rounded-full bg-white/15 hover:bg-white/25 flex items-center justify-center cursor-pointer shrink-0"
-                  >
-                    <X className="w-4 h-4 text-white" />
-                  </button>
+                  <div className="w-8 shrink-0" />
                 </div>
 
                 {!currentUser ? (
@@ -11298,7 +14596,7 @@ export default function App() {
                   )
                 ) : (
                   <>
-                    <div className="flex gap-1.5 overflow-x-auto p-1.5 rounded-2xl bg-white/95 border border-slate-200 shadow-sm">
+                    <div className="flex gap-1.5 overflow-x-auto p-1.5 rounded-2xl bg-slate-100 border border-slate-200 shadow-xs">
                       {(
                         [
                           { id: 'all', label: 'All' },
@@ -11326,7 +14624,7 @@ export default function App() {
                             className={`px-2.5 py-1.5 rounded-xl text-[11px] font-semibold whitespace-nowrap cursor-pointer transition-colors ${
                               isActive
                                 ? 'bg-slate-900 text-white shadow-sm'
-                                : 'bg-transparent hover:bg-slate-100 text-slate-700'
+                                : 'bg-white hover:bg-slate-50 text-slate-700'
                             }`}
                           >
                             {tab.label} ({count})
@@ -11343,10 +14641,10 @@ export default function App() {
 
                       if (filteredHistory.length === 0) {
                         return (
-                          <div className="p-6 rounded-2xl bg-white/10 border border-white/20 text-center space-y-2">
-                            <History className="w-7 h-7 text-white/55 mx-auto" />
-                            <p className="text-sm font-medium text-white">No history yet</p>
-                            <p className="text-xs text-white/70">
+                          <div className="p-6 rounded-2xl bg-slate-50 border border-slate-200 text-center space-y-2">
+                            <History className="w-7 h-7 text-slate-400 mx-auto" />
+                            <p className="text-sm font-medium text-slate-900">No history yet</p>
+                            <p className="text-xs text-slate-500">
                               Your posts, applications, items, ratings, and referrals will appear here.
                             </p>
                           </div>
@@ -11358,23 +14656,23 @@ export default function App() {
                           {filteredHistory.map((item) => {
                             const badgeClasses =
                               item.badgeTone === 'emerald'
-                                ? 'bg-emerald-500/25 text-emerald-200 border-emerald-300/35'
+                                ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
                                 : item.badgeTone === 'blue'
-                                ? 'bg-blue-500/25 text-blue-200 border-blue-300/35'
+                                ? 'bg-blue-50 text-blue-700 border-blue-200'
                                 : item.badgeTone === 'amber'
-                                ? 'bg-amber-500/25 text-amber-200 border-amber-300/35'
+                                ? 'bg-amber-50 text-amber-700 border-amber-200'
                                 : item.badgeTone === 'rose'
-                                ? 'bg-rose-500/25 text-rose-200 border-rose-300/35'
-                                : 'bg-white/15 text-white/80 border-white/25';
+                                ? 'bg-rose-50 text-rose-700 border-rose-200'
+                                : 'bg-slate-100 text-slate-700 border-slate-200';
                             const formattedDate = formatHistoryDate(item.timestampMs);
 
                             return (
                               <div
                                 key={item.id}
-                                className="p-3 rounded-2xl bg-white/10 border border-white/15 space-y-1.5"
+                                className="p-3 rounded-2xl bg-slate-50 border border-slate-200 space-y-1.5"
                               >
                                 <div className="flex items-start justify-between gap-2">
-                                  <p className="text-xs font-semibold text-white leading-snug">
+                                  <p className="text-xs font-semibold text-slate-900 leading-snug">
                                     {item.title}
                                   </p>
                                   <span
@@ -11383,11 +14681,11 @@ export default function App() {
                                     {item.badge}
                                   </span>
                                 </div>
-                                <p className="text-[11px] text-white/80 leading-relaxed">
+                                <p className="text-[11px] text-slate-600 leading-relaxed">
                                   {item.subtitle}
                                 </p>
                                 {(item.extra || formattedDate) && (
-                                  <div className="flex items-center justify-between gap-2 pt-0.5 text-[10px] text-white/60">
+                                  <div className="flex items-center justify-between gap-2 pt-0.5 text-[10px] text-slate-400">
                                     <span className="truncate">{item.extra || ''}</span>
                                     {formattedDate && (
                                       <span className="shrink-0">{formattedDate}</span>
@@ -11405,283 +14703,426 @@ export default function App() {
               </div>
             )}
 
-            {activeOverlay === 'profile' && (
+            {activeOverlay === 'settings' && (
               <div className="space-y-4">
-                <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center justify-between">
                   <button
                     type="button"
                     onClick={() => {
                       triggerClickSound();
                       setActiveOverlay('menu');
                     }}
-                    className="w-8 h-8 rounded-full bg-white/15 hover:bg-white/25 flex items-center justify-center cursor-pointer shrink-0"
+                    aria-label="Back to Menu"
+                    className="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 flex items-center justify-center cursor-pointer"
                   >
-                    <ArrowLeft className="w-4 h-4 text-white" />
+                    <ArrowLeft className="w-4 h-4 text-slate-700" />
                   </button>
-                  <h2 className="text-base font-semibold text-white">Profile</h2>
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    {currentUser && (
-                      <>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            triggerClickSound();
-                            setReferralsSearchQuery('');
-                            setShowReferralsFullScreen(true);
-                          }}
-                          title="Referrals"
-                          aria-label="Open Referrals full screen"
-                          className="w-8 h-8 rounded-full bg-blue-500/25 hover:bg-blue-500/40 border border-blue-300/45 flex items-center justify-center cursor-pointer transition-colors relative"
-                        >
-                          <Users className="w-4 h-4 text-blue-200" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            triggerClickSound();
-                            setShowTenantPopup(true);
-                          }}
-                          title="Tenant"
-                          aria-label="Open Tenant profit and referral pop-up"
-                          className="w-8 h-8 rounded-full bg-amber-400/25 hover:bg-amber-400/40 border border-amber-300/45 flex items-center justify-center cursor-pointer transition-colors"
-                        >
-                          <Building2 className="w-4 h-4 text-amber-200" />
-                        </button>
-                      </>
-                    )}
+                  <h2 className="text-base font-bold text-slate-900">Settings</h2>
+                  <div className="w-8" />
+                </div>
+
+                <div className="space-y-2.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const next = !soundEnabled;
+                      setSoundEnabled(next);
+                      if (next) playClickSound(true);
+                    }}
+                    className="w-full flex items-center justify-between p-3.5 rounded-2xl bg-slate-50 hover:bg-slate-100 border border-slate-200 text-sm text-slate-900 cursor-pointer transition-colors"
+                  >
+                    <span className="flex items-center gap-2.5">
+                      {soundEnabled ? (
+                        <Volume2 className="w-4 h-4 text-blue-600" />
+                      ) : (
+                        <VolumeX className="w-4 h-4 text-slate-400" />
+                      )}
+                      <span className="font-medium">Click Sounds</span>
+                    </span>
+                    <span
+                      className={`font-semibold ${
+                        soundEnabled ? 'text-emerald-700' : 'text-slate-500'
+                      }`}
+                    >
+                      {soundEnabled ? 'On' : 'Off'}
+                    </span>
+                  </button>
+
+                  <div className="w-full flex items-center justify-between p-3.5 rounded-2xl bg-slate-50 border border-slate-200 text-sm text-slate-900">
+                    <span className="flex items-center gap-2.5">
+                      <Globe className="w-4 h-4 text-emerald-600" />
+                      <span className="font-medium">Currency</span>
+                    </span>
+                    <span className="font-semibold text-slate-900">
+                      {userCurrency} ({userCountryName || userCountryCode})
+                    </span>
+                  </div>
+                </div>
+              </div>
+            )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Full-Screen Profile View with Crisp White Bars */}
+      {activeOverlay === 'profile' && (
+        <div className="fixed inset-0 z-[1240] bg-[#F0F2F5] text-slate-900 flex flex-col">
+          {/* Top White Bar */}
+          <header className="w-full px-4 py-3 bg-white border-b border-slate-200 shadow-sm shrink-0">
+            <div className="max-w-3xl mx-auto flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    triggerClickSound();
+                    setActiveOverlay('menu');
+                  }}
+                  aria-label="Back to menu"
+                  className="w-9 h-9 rounded-full bg-slate-100 hover:bg-slate-200 flex items-center justify-center cursor-pointer shrink-0 transition-colors"
+                >
+                  <ArrowLeft className="w-4 h-4 text-slate-700" />
+                </button>
+                <h2 className="text-base sm:text-lg font-bold text-slate-900 truncate">Profile</h2>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                {currentUser && (
+                  <>
                     <button
                       type="button"
                       onClick={() => {
                         triggerClickSound();
-                        setActiveOverlay(null);
+                        setReferralsSearchQuery('');
+                        setShowReferralsFullScreen(true);
                       }}
-                      className="w-8 h-8 rounded-full bg-white/15 hover:bg-white/25 flex items-center justify-center cursor-pointer"
+                      title="Referrals"
+                      aria-label="Open Referrals full screen"
+                      className="w-9 h-9 rounded-full bg-blue-50 hover:bg-blue-100 border border-blue-200 flex items-center justify-center cursor-pointer transition-colors"
                     >
-                      <X className="w-4 h-4 text-white" />
+                      <Users className="w-4 h-4 text-blue-600" />
                     </button>
-                  </div>
-                </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        triggerClickSound();
+                        setShowTenantPopup(true);
+                      }}
+                      title="Tenant"
+                      aria-label="Open Tenant profit and referral pop-up"
+                      className="w-9 h-9 rounded-full bg-amber-50 hover:bg-amber-100 border border-amber-200 flex items-center justify-center cursor-pointer transition-colors"
+                    >
+                      <Building2 className="w-4 h-4 text-amber-600" />
+                    </button>
+                  </>
+                )}
+              </div>
+            </div>
+          </header>
 
-                <input
-                  ref={selfieInputRef}
-                  type="file"
-                  accept="image/*"
-                  capture="user"
-                  onChange={handleSelfieUpload}
-                  className="hidden"
-                />
+          <input
+            ref={selfieInputRef}
+            type="file"
+            accept="image/*"
+            capture="user"
+            onChange={handleSelfieUpload}
+            className="hidden"
+          />
 
-                {currentUser ? (
-                  <>
-                    <div className="flex items-center gap-3.5 p-3.5 rounded-2xl bg-white/15 border border-white/20">
-                      <div className="relative shrink-0">
-                        {effectiveSelfie ? (
-                          <img
-                            src={effectiveSelfie}
-                            alt={currentUser.displayName || 'User selfie'}
-                            referrerPolicy="no-referrer"
-                            className="w-16 h-16 rounded-full object-cover border-2 border-white/70 shadow-lg"
-                          />
-                        ) : (
-                          <div className="w-16 h-16 rounded-full bg-blue-500/80 flex items-center justify-center border-2 border-white/40">
-                            <UserIcon className="w-7 h-7 text-white" />
-                          </div>
-                        )}
-                        <button
-                          type="button"
-                          onClick={() => {
-                            triggerClickSound();
-                            selfieInputRef.current?.click();
-                          }}
-                          title="Take or choose face selfie"
-                          className="absolute -bottom-1 -right-1 w-7 h-7 rounded-full bg-blue-600 hover:bg-blue-700 border-2 border-slate-900 flex items-center justify-center shadow cursor-pointer"
-                        >
-                          <Camera className="w-3.5 h-3.5 text-white" />
-                        </button>
+          <div className="relative flex-1 min-h-0 overflow-y-auto px-4 py-4 sm:py-6 pb-[calc(1.5rem+env(safe-area-inset-bottom))]">
+            <FloatingToolsWallpaper />
+            <div className="relative z-10 max-w-3xl mx-auto space-y-4">
+              {currentUser ? (
+                <>
+                  {/* White Identity Bar */}
+                  <div className="flex items-center gap-4 p-4 sm:p-5 rounded-2xl bg-white border border-slate-200 shadow-sm">
+                    <div className="relative shrink-0">
+                      {effectiveSelfie ? (
+                        <img
+                          src={effectiveSelfie}
+                          alt={currentUser.displayName || 'User selfie'}
+                          referrerPolicy="no-referrer"
+                          className="w-16 h-16 sm:w-20 sm:h-20 rounded-full object-cover border-2 border-slate-200 shadow-sm"
+                        />
+                      ) : (
+                        <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-full bg-blue-600 flex items-center justify-center border-2 border-slate-200">
+                          <UserIcon className="w-8 h-8 text-white" />
+                        </div>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          triggerClickSound();
+                          selfieInputRef.current?.click();
+                        }}
+                        title="Take or choose face selfie"
+                        aria-label="Take or choose face selfie"
+                        className="absolute -bottom-1 -right-1 w-7 h-7 rounded-full bg-blue-600 hover:bg-blue-700 border-2 border-white flex items-center justify-center shadow cursor-pointer"
+                      >
+                        <Camera className="w-3.5 h-3.5 text-white" />
+                      </button>
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <div className="font-bold text-base sm:text-lg text-slate-900 truncate">
+                        {currentUser.displayName || 'User'}
                       </div>
-                      <div className="min-w-0 flex-1">
-                        <div className="font-semibold text-sm text-white truncate">
-                          {currentUser.displayName || 'User'}
-                        </div>
-                        <div className="flex items-center gap-1.5 mt-0.5">
-                          <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-400" />
-                          <span className="text-xs font-semibold text-amber-200">
-                            {averageRating
-                              ? `${averageRating} (${myRatings.length})`
-                              : 'No ratings yet'}
-                          </span>
-                        </div>
-                        {customSelfie && currentUser.photoURL && (
+                      <div
+                        className={`inline-flex items-center gap-1.5 mt-1 px-2.5 py-0.5 rounded-lg bg-amber-50 border border-amber-200 transition-all ${
+                          recentProfileRatingBurst ? 'animate-star-target-glow' : ''
+                        }`}
+                      >
+                        <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-500" />
+                        <span className="text-xs font-semibold text-amber-800">
+                          {averageRating
+                            ? `${averageRating} (${myRatings.length + myServiceRatings.length})`
+                            : 'No ratings yet'}
+                        </span>
+                      </div>
+                      {customSelfie && currentUser.photoURL && (
+                        <div>
                           <button
                             type="button"
                             onClick={() => {
                               triggerClickSound();
                               persistCustomSelfie('');
                             }}
-                            className="mt-1 inline-flex items-center gap-1 text-[11px] text-blue-200 hover:text-white cursor-pointer"
+                            className="mt-1.5 inline-flex items-center gap-1 text-xs font-medium text-blue-600 hover:text-blue-700 cursor-pointer"
                           >
                             <RotateCcw className="w-3 h-3" />
                             <span>Use Google photo</span>
                           </button>
-                        )}
-                      </div>
+                        </div>
+                      )}
                     </div>
+                  </div>
 
-                    {/* Basic User Information */}
-                    <div className="p-3.5 rounded-2xl bg-white/15 border border-white/20 space-y-2 text-xs">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-white/70 flex items-center gap-1.5">
-                          <Mail className="w-3.5 h-3.5 text-blue-300" />
-                          Email
-                        </span>
-                        <span className="text-white font-medium truncate max-w-[200px]">
-                          {currentUser.email || 'Not provided'}
-                        </span>
-                      </div>
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-white/70 flex items-center gap-1.5">
-                          <ShieldCheck
-                            className={`w-3.5 h-3.5 ${
-                              isEmailVerified ? 'text-emerald-300' : 'text-amber-300'
-                            }`}
-                          />
-                          Account Status
-                        </span>
-                        <span
-                          className={`font-medium ${
-                            isEmailVerified ? 'text-emerald-200' : 'text-amber-200'
+                  {/* White Basic Information Bar */}
+                  <div className="p-4 sm:p-5 rounded-2xl bg-white border border-slate-200 shadow-sm space-y-3 text-xs sm:text-sm">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-slate-500 flex items-center gap-2">
+                        <Mail className="w-4 h-4 text-blue-600" />
+                        Email
+                      </span>
+                      <span className="text-slate-900 font-medium truncate max-w-[220px] sm:max-w-xs">
+                        {currentUser.email || 'Not provided'}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-slate-500 flex items-center gap-2 shrink-0">
+                        <Phone className="w-4 h-4 text-emerald-600" />
+                        Phone / WhatsApp
+                      </span>
+                      <input
+                        type="tel"
+                        maxLength={30}
+                        value={userContactPhone}
+                        onChange={(e) => {
+                          const cleaned = sanitizePhoneInput(e.target.value);
+                          setUserContactPhone(cleaned);
+                          if (currentUser) {
+                            try {
+                              localStorage.setItem(`user_contact_phone_${currentUser.uid}`, cleaned);
+                            } catch {
+                              // Ignore storage errors
+                            }
+                          }
+                        }}
+                        placeholder="+1 555 123 4567"
+                        className="w-40 sm:w-48 px-2.5 py-1.5 rounded-xl bg-slate-50 focus:bg-white border border-slate-200 text-right text-slate-900 placeholder-slate-400 text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/25 focus:border-blue-500"
+                      />
+                    </div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-slate-500 flex items-center gap-2">
+                        <ShieldCheck
+                          className={`w-4 h-4 ${
+                            isEmailVerified ? 'text-emerald-600' : 'text-amber-600'
                           }`}
+                        />
+                        Account Status
+                      </span>
+                      <span
+                        className={`font-semibold ${
+                          isEmailVerified ? 'text-emerald-700' : 'text-amber-700'
+                        }`}
+                      >
+                        {isEmailVerified ? 'Verified' : 'Unverified'}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-slate-500 flex items-center gap-2">
+                        <MapPin className="w-4 h-4 text-rose-600" />
+                        GPS Location
+                      </span>
+                      <span className="text-slate-900 font-medium tabular-nums">
+                        {userCoords
+                          ? `${userCoords.lat.toFixed(4)}°, ${userCoords.lng.toFixed(4)}°`
+                          : 'Unavailable'}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-slate-500 flex items-center gap-2">
+                        <Calendar className="w-4 h-4 text-slate-500" />
+                        Member Since
+                      </span>
+                      <span className="text-slate-900 font-medium">
+                        {currentUser.metadata.creationTime
+                          ? new Date(currentUser.metadata.creationTime).toLocaleDateString()
+                          : 'Today'}
+                      </span>
+                    </div>
+                  </div>
+
+                  {!isEmailVerified && (
+                    <div className="p-4 rounded-2xl bg-white border border-amber-300 shadow-sm space-y-3">
+                      <p className="text-xs sm:text-sm text-amber-800 leading-relaxed">
+                        Verify your email address to publish posts, apply, arrange viewings, buy items, and unlock Tenant referrals.
+                      </p>
+                      <div className="flex gap-2">
+                        <button
+                          type="button"
+                          disabled={isSendingVerification}
+                          onClick={() => {
+                            triggerClickSound();
+                            void handleResendVerificationEmail();
+                          }}
+                          className="flex-1 py-2.5 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 disabled:opacity-60 border border-slate-200 text-slate-800 text-xs font-semibold cursor-pointer transition-colors"
                         >
-                          {isEmailVerified ? 'Verified' : 'Unverified'}
-                        </span>
-                      </div>
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-white/70 flex items-center gap-1.5">
-                          <MapPin className="w-3.5 h-3.5 text-rose-300" />
-                          GPS Location
-                        </span>
-                        <span className="text-white font-medium">
-                          {userCoords
-                            ? `${userCoords.lat.toFixed(4)}°, ${userCoords.lng.toFixed(4)}°`
-                            : 'Unavailable'}
-                        </span>
-                      </div>
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-white/70 flex items-center gap-1.5">
-                          <Calendar className="w-3.5 h-3.5 text-white/70" />
-                          Member Since
-                        </span>
-                        <span className="text-white font-medium">
-                          {currentUser.metadata.creationTime
-                            ? new Date(currentUser.metadata.creationTime).toLocaleDateString()
-                            : 'Today'}
-                        </span>
+                          {isSendingVerification ? 'Sending...' : 'Resend Link'}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isRefreshingVerification}
+                          onClick={() => {
+                            triggerClickSound();
+                            void handleRefreshVerificationStatus();
+                          }}
+                          className="flex-1 py-2.5 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-semibold cursor-pointer transition-colors"
+                        >
+                          {isRefreshingVerification ? 'Checking...' : "I've Verified"}
+                        </button>
                       </div>
                     </div>
+                  )}
 
-                    {!isEmailVerified && (
-                      <div className="p-3.5 rounded-2xl bg-amber-500/20 border border-amber-300/40 space-y-2.5">
-                        <p className="text-xs text-amber-100 leading-relaxed">
-                          Verify your email address to publish posts, apply, arrange viewings, buy items, and unlock Tenant referrals.
+                  {/* White Stats Bars */}
+                  <div className="grid grid-cols-2 gap-3 text-center">
+                    <div className="p-4 rounded-2xl bg-white border border-slate-200 shadow-sm">
+                      <div className="text-xl sm:text-2xl font-bold text-slate-900 tabular-nums">
+                        {myPostsCount}
+                      </div>
+                      <div className="text-xs font-medium text-slate-500 mt-0.5">My Posts</div>
+                    </div>
+                    <div className="p-4 rounded-2xl bg-white border border-slate-200 shadow-sm">
+                      <div className="text-xl sm:text-2xl font-bold text-slate-900 tabular-nums">
+                        {myListingsCount}
+                      </div>
+                      <div className="text-xs font-medium text-slate-500 mt-0.5">My Items</div>
+                    </div>
+                  </div>
+
+                  {/* White Star Ratings Received Bar */}
+                  {(myRatings.length > 0 || myServiceRatings.length > 0) && (() => {
+                    const combinedRatings = [
+                      ...myServiceRatings.map((r) => ({
+                        key: `srv-${r.id}`,
+                        kind: 'Seeker Service' as const,
+                        contextTitle: allServicesById.get(r.serviceId)?.title || '',
+                        fromUserName: r.fromUserName,
+                        stars: r.stars,
+                        comment: r.comment,
+                        createdAtMs: r.createdAtMs ?? 0,
+                      })),
+                      ...myRatings.map((r) => ({
+                        key: `post-${r.id}`,
+                        kind: 'Post' as const,
+                        contextTitle: allPostsById.get(r.postId)?.description || '',
+                        fromUserName: r.fromUserName,
+                        stars: r.stars,
+                        comment: r.comment,
+                        createdAtMs: r.createdAtMs ?? 0,
+                      })),
+                    ].sort((a, b) => b.createdAtMs - a.createdAtMs);
+
+                    return (
+                      <div className="p-4 sm:p-5 rounded-2xl bg-white border border-slate-200 shadow-sm space-y-3">
+                        <p className="text-xs sm:text-sm font-bold text-slate-900">
+                          Ratings Received ({combinedRatings.length})
                         </p>
-                        <div className="flex gap-2">
-                          <button
-                            type="button"
-                            disabled={isSendingVerification}
-                            onClick={() => {
-                              triggerClickSound();
-                              void handleResendVerificationEmail();
-                            }}
-                            className="flex-1 py-2 px-2.5 rounded-xl bg-white/15 hover:bg-white/25 disabled:opacity-60 text-white text-[11px] font-semibold cursor-pointer transition-colors"
-                          >
-                            {isSendingVerification ? 'Sending...' : 'Resend Link'}
-                          </button>
-                          <button
-                            type="button"
-                            disabled={isRefreshingVerification}
-                            onClick={() => {
-                              triggerClickSound();
-                              void handleRefreshVerificationStatus();
-                            }}
-                            className="flex-1 py-2 px-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-600 disabled:opacity-60 text-white text-[11px] font-semibold cursor-pointer transition-colors"
-                          >
-                            {isRefreshingVerification ? 'Checking...' : "I've Verified"}
-                          </button>
+                        <div className="space-y-2.5 max-h-64 overflow-y-auto pr-0.5">
+                          {combinedRatings.map((rating) => (
+                            <div
+                              key={rating.key}
+                              className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-1"
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <div className="flex items-center gap-1.5 min-w-0">
+                                  <span className="text-xs font-semibold text-slate-900 truncate">
+                                    {rating.fromUserName}
+                                  </span>
+                                  <span
+                                    className={`text-[9px] font-bold uppercase px-1.5 py-0.5 rounded-full shrink-0 ${
+                                      rating.kind === 'Seeker Service'
+                                        ? 'bg-cyan-50 text-cyan-700 border border-cyan-200'
+                                        : 'bg-blue-50 text-blue-700 border border-blue-200'
+                                    }`}
+                                  >
+                                    {rating.kind}
+                                  </span>
+                                </div>
+                                <div className="flex items-center gap-0.5 shrink-0">
+                                  {[1, 2, 3, 4, 5].map((s) => (
+                                    <Star
+                                      key={s}
+                                      className={`w-3 h-3 ${
+                                        s <= rating.stars
+                                          ? 'fill-amber-400 text-amber-400'
+                                          : 'text-slate-300'
+                                      }`}
+                                    />
+                                  ))}
+                                </div>
+                              </div>
+                              {rating.contextTitle && (
+                                <p className="text-[11px] text-slate-500 truncate">
+                                  {rating.contextTitle}
+                                </p>
+                              )}
+                              {rating.comment && (
+                                <p className="text-xs text-slate-700">"{rating.comment}"</p>
+                              )}
+                            </div>
+                          ))}
                         </div>
                       </div>
-                    )}
+                    );
+                  })()}
 
-                    <div className="grid grid-cols-2 gap-2.5 text-center">
-                      <div className="p-3 rounded-2xl bg-white/15 border border-white/20">
-                        <div className="text-lg font-bold text-white">{myPostsCount}</div>
-                        <div className="text-xs text-white/75">My Posts</div>
-                      </div>
-                      <div className="p-3 rounded-2xl bg-white/15 border border-white/20">
-                        <div className="text-lg font-bold text-white">{myListingsCount}</div>
-                        <div className="text-xs text-white/75">My Items</div>
-                      </div>
-                    </div>
+                  {/* White Item Owner Inbox Bar */}
+                  {(pendingIncomingViewings.length > 0 ||
+                    pendingIncomingBuyRequests.length > 0 ||
+                    confirmedIncomingViewings.length > 0 ||
+                    sellerItemOrders.length > 0) && (
+                    <div className="p-4 sm:p-5 rounded-2xl bg-white border border-slate-200 shadow-sm space-y-3">
+                      <p className="text-xs sm:text-sm font-bold text-slate-900">
+                        My Item Viewings &amp; Buy Applicants
+                      </p>
 
-                    {/* Star Ratings Received */}
-                    {myRatings.length > 0 && (
-                      <div className="space-y-2 max-h-44 overflow-y-auto">
-                        <p className="text-xs font-semibold text-white/80">Ratings Received</p>
-                        {myRatings.map((rating) => (
-                          <div
-                            key={rating.id}
-                            className="p-3 rounded-2xl bg-white/10 border border-white/15 space-y-1"
-                          >
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="text-xs font-medium text-white truncate">
-                                {rating.fromUserName}
-                              </span>
-                              <div className="flex items-center gap-0.5 shrink-0">
-                                {[1, 2, 3, 4, 5].map((s) => (
-                                  <Star
-                                    key={s}
-                                    className={`w-3 h-3 ${
-                                      s <= rating.stars
-                                        ? 'fill-amber-400 text-amber-400'
-                                        : 'text-white/30'
-                                    }`}
-                                  />
-                                ))}
-                              </div>
-                            </div>
-                            {rating.comment && (
-                              <p className="text-xs text-white/80">{rating.comment}</p>
-                            )}
-                          </div>
-                        ))}
-                      </div>
-                    )}
-
-                    {/* Item Owner Inbox: Organize View Time & Buy Item Applicants */}
-                    {(pendingIncomingViewings.length > 0 ||
-                      pendingIncomingBuyRequests.length > 0 ||
-                      confirmedIncomingViewings.length > 0 ||
-                      sellerItemOrders.length > 0) && (
-                      <div className="space-y-2 max-h-56 overflow-y-auto">
-                        <p className="text-xs font-semibold text-white/80">
-                          My Item Viewings & Buy Applicants
-                        </p>
-
+                      <div className="space-y-2.5 max-h-72 overflow-y-auto pr-0.5">
                         {pendingIncomingBuyRequests.map((req) => (
                           <div
                             key={`prof-buy-${req.id}`}
-                            className="p-3 rounded-2xl bg-white/10 border border-blue-400/25 space-y-2"
+                            className="p-3 rounded-xl bg-slate-50 border border-blue-200 space-y-2"
                           >
                             <div className="flex items-center justify-between gap-2">
-                              <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-blue-500/85 text-white">
+                              <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-blue-600 text-white">
                                 Buy Applicant
                               </span>
-                              <span className="text-xs font-semibold text-emerald-300">{req.price}</span>
+                              <span className="text-xs font-semibold text-emerald-700">{req.price}</span>
                             </div>
-                            <p className="text-xs text-white">
-                              <span className="font-semibold">{req.buyerName}</span> applied to buy{' '}
-                              <span className="font-semibold">{req.listingTitle}</span>
+                            <p className="text-xs text-slate-800">
+                              <span className="font-semibold text-slate-900">{req.buyerName}</span> applied to buy{' '}
+                              <span className="font-semibold text-slate-900">{req.listingTitle}</span>
                             </p>
-                            {req.note && <p className="text-[11px] text-white/75 italic">"{req.note}"</p>}
+                            {req.note && <p className="text-[11px] text-slate-500 italic">"{req.note}"</p>}
                             <div className="flex gap-2">
                               <button
                                 type="button"
@@ -11692,9 +15133,9 @@ export default function App() {
                                   setBuyChatError(null);
                                   setShowBuyApplicantsFullScreen(true);
                                 }}
-                                className="px-3 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-semibold flex items-center justify-center gap-1 cursor-pointer"
+                                className="px-3 py-1.5 rounded-xl bg-white hover:bg-slate-100 border border-slate-200 text-slate-800 text-xs font-semibold flex items-center justify-center gap-1 cursor-pointer"
                               >
-                                <MessageCircle className="w-3.5 h-3.5 text-blue-300" />
+                                <MessageCircle className="w-3.5 h-3.5 text-blue-600" />
                                 <span>Chat</span>
                               </button>
                               <button
@@ -11718,7 +15159,7 @@ export default function App() {
                                   void handleDeclineBuyRequest(req);
                                 }}
                                 disabled={processingBuyRequestId !== null}
-                                className="flex-1 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 disabled:opacity-50 text-white text-xs cursor-pointer"
+                                className="flex-1 py-1.5 rounded-xl bg-white hover:bg-slate-100 disabled:opacity-50 border border-slate-200 text-slate-700 text-xs font-medium cursor-pointer"
                               >
                                 Decline
                               </button>
@@ -11729,22 +15170,22 @@ export default function App() {
                         {pendingIncomingViewings.map((viewing) => (
                           <div
                             key={`prof-view-${viewing.id}`}
-                            className="p-3 rounded-2xl bg-white/10 border border-emerald-400/25 space-y-2"
+                            className="p-3 rounded-xl bg-slate-50 border border-emerald-200 space-y-2"
                           >
                             <div className="flex items-center justify-between gap-2">
-                              <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-emerald-500/80 text-white">
+                              <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-emerald-600 text-white">
                                 Organize View Time
                               </span>
-                              <span className="text-[11px] text-white/75">
+                              <span className="text-[11px] text-slate-500">
                                 {viewing.viewDate} • {viewing.viewTime}
                               </span>
                             </div>
-                            <p className="text-xs text-white">
-                              <span className="font-semibold">{viewing.buyerName}</span> wants to view{' '}
-                              <span className="font-semibold">{viewing.listingTitle}</span>
+                            <p className="text-xs text-slate-800">
+                              <span className="font-semibold text-slate-900">{viewing.buyerName}</span> wants to view{' '}
+                              <span className="font-semibold text-slate-900">{viewing.listingTitle}</span>
                             </p>
                             {viewing.note && (
-                              <p className="text-[11px] text-white/75 italic">"{viewing.note}"</p>
+                              <p className="text-[11px] text-slate-500 italic">"{viewing.note}"</p>
                             )}
                             <div className="flex gap-2">
                               <button
@@ -11754,7 +15195,7 @@ export default function App() {
                                   void handleRespondViewing(viewing, 'confirmed');
                                 }}
                                 disabled={processingViewingId !== null}
-                                className="flex-1 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-600 disabled:opacity-50 text-white text-xs font-semibold flex items-center justify-center gap-1 cursor-pointer"
+                                className="flex-1 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-semibold flex items-center justify-center gap-1 cursor-pointer"
                               >
                                 {processingViewingId === viewing.id && (
                                   <Loader2 className="w-3 h-3 animate-spin" />
@@ -11768,7 +15209,7 @@ export default function App() {
                                   void handleRespondViewing(viewing, 'declined');
                                 }}
                                 disabled={processingViewingId !== null}
-                                className="flex-1 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 disabled:opacity-50 text-white text-xs cursor-pointer"
+                                className="flex-1 py-1.5 rounded-xl bg-white hover:bg-slate-100 disabled:opacity-50 border border-slate-200 text-slate-700 text-xs font-medium cursor-pointer"
                               >
                                 Decline
                               </button>
@@ -11779,12 +15220,12 @@ export default function App() {
                         {confirmedIncomingViewings.map((viewing) => (
                           <div
                             key={`prof-conf-${viewing.id}`}
-                            className="p-2.5 rounded-2xl bg-white/10 border border-white/15 flex items-center justify-between gap-2 text-xs"
+                            className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-2 text-xs"
                           >
-                            <span className="truncate text-white">
-                              Viewing: <span className="font-semibold">{viewing.buyerName}</span> ({viewing.listingTitle})
+                            <span className="truncate text-slate-800">
+                              Viewing: <span className="font-semibold text-slate-900">{viewing.buyerName}</span> ({viewing.listingTitle})
                             </span>
-                            <span className="text-[11px] text-emerald-200 shrink-0">
+                            <span className="text-[11px] font-medium text-emerald-700 shrink-0">
                               {viewing.viewDate} {viewing.viewTime}
                             </span>
                           </div>
@@ -11793,156 +15234,100 @@ export default function App() {
                         {sellerItemOrders.map((order) => (
                           <div
                             key={`prof-sold-${order.id}`}
-                            className="p-2.5 rounded-2xl bg-white/10 border border-white/15 flex items-center justify-between gap-2 text-xs"
+                            className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-2 text-xs"
                           >
-                            <span className="truncate text-white">
-                              Sold: <span className="font-semibold">{order.listingTitle}</span> to{' '}
-                              <span className="font-semibold">{order.buyerName}</span>
+                            <span className="truncate text-slate-800">
+                              Sold: <span className="font-semibold text-slate-900">{order.listingTitle}</span> to{' '}
+                              <span className="font-semibold text-slate-900">{order.buyerName}</span>
                             </span>
-                            <span className="text-emerald-300 font-semibold shrink-0">{order.price}</span>
+                            <span className="text-emerald-700 font-semibold shrink-0">{order.price}</span>
                           </div>
                         ))}
                       </div>
-                    )}
+                    </div>
+                  )}
 
-                    {allBuyChatRequests.length > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          triggerClickSound();
-                          setActiveOverlay(null);
-                          setActiveBuyChatRequestId(
-                            pendingIncomingBuyRequests[0]?.id ?? allBuyChatRequests[0].id
-                          );
-                          setBuyChatError(null);
-                          setShowBuyApplicantsFullScreen(true);
-                        }}
-                        className="w-full py-2.5 rounded-xl bg-blue-600/80 hover:bg-blue-600 border border-blue-400/40 text-xs font-semibold text-white flex items-center justify-center gap-2 cursor-pointer"
-                      >
-                        <MessageCircle className="w-4 h-4" />
-                        <span>
-                          Buy Applicants & Chat ({allBuyChatRequests.length})
-                        </span>
-                      </button>
-                    )}
-
+                  {(allBuyChatRequests.length > 0 || allServiceChatRequests.length > 0) && (
                     <button
                       type="button"
                       onClick={() => {
                         triggerClickSound();
-                        void handleSignOut();
+                        setActiveOverlay(null);
+                        if (allBuyChatRequests.length > 0) {
+                          setActiveServiceChatRequestId(null);
+                          setActiveBuyChatRequestId(
+                            pendingIncomingBuyRequests[0]?.id ?? allBuyChatRequests[0].id
+                          );
+                        } else {
+                          setActiveBuyChatRequestId(null);
+                          setActiveServiceChatRequestId(allServiceChatRequests[0].id);
+                        }
+                        setBuyChatError(null);
+                        setShowBuyApplicantsFullScreen(true);
                       }}
-                      className="w-full py-2.5 rounded-xl bg-white/15 hover:bg-white/25 border border-white/20 text-xs font-medium text-white flex items-center justify-center gap-2 cursor-pointer"
+                      className="w-full py-3 rounded-2xl bg-white hover:bg-slate-50 border border-slate-200 shadow-sm text-sm font-semibold text-blue-600 flex items-center justify-center gap-2 cursor-pointer transition-colors"
                     >
-                      <LogOut className="w-4 h-4" />
-                      <span>Sign Out</span>
+                      <MessageCircle className="w-4 h-4" />
+                      <span>
+                        Contacts &amp; Chat ({allBuyChatRequests.length + allServiceChatRequests.length})
+                      </span>
                     </button>
-                  </>
-                ) : (
-                  <div className="p-5 rounded-2xl bg-white/15 border border-white/25 text-center space-y-3">
-                    <div className="relative inline-block mx-auto">
-                      {effectiveSelfie ? (
-                        <img
-                          src={effectiveSelfie}
-                          alt="Face selfie"
-                          referrerPolicy="no-referrer"
-                          className="w-16 h-16 rounded-full object-cover border-2 border-white/70 shadow-lg mx-auto"
-                        />
-                      ) : (
-                        <div className="w-16 h-16 rounded-full bg-blue-500/80 flex items-center justify-center border-2 border-white/40 mx-auto">
-                          <UserIcon className="w-7 h-7 text-white" />
-                        </div>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => {
-                          triggerClickSound();
-                          selfieInputRef.current?.click();
-                        }}
-                        title="Take or choose face selfie"
-                        className="absolute -bottom-1 -right-1 w-7 h-7 rounded-full bg-blue-600 hover:bg-blue-700 border-2 border-slate-900 flex items-center justify-center shadow cursor-pointer"
-                      >
-                        <Camera className="w-3.5 h-3.5 text-white" />
-                      </button>
-                    </div>
-                    {userCoords && (
-                      <p className="text-xs text-white/70">
-                        Current GPS: {userCoords.lat.toFixed(4)}°, {userCoords.lng.toFixed(4)}°
-                      </p>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      triggerClickSound();
+                      void handleSignOut();
+                    }}
+                    className="w-full py-3 rounded-2xl bg-white hover:bg-rose-50 border border-slate-200 hover:border-rose-200 shadow-sm text-sm font-semibold text-rose-600 flex items-center justify-center gap-2 cursor-pointer transition-colors"
+                  >
+                    <LogOut className="w-4 h-4" />
+                    <span>Sign Out</span>
+                  </button>
+                </>
+              ) : (
+                <div className="p-6 rounded-2xl bg-white border border-slate-200 shadow-sm text-center space-y-4">
+                  <div className="relative inline-block mx-auto">
+                    {effectiveSelfie ? (
+                      <img
+                        src={effectiveSelfie}
+                        alt="Face selfie"
+                        referrerPolicy="no-referrer"
+                        className="w-16 h-16 rounded-full object-cover border-2 border-slate-200 shadow-sm mx-auto"
+                      />
+                    ) : (
+                      <div className="w-16 h-16 rounded-full bg-blue-600 flex items-center justify-center border-2 border-slate-200 mx-auto">
+                        <UserIcon className="w-7 h-7 text-white" />
+                      </div>
                     )}
-                    {renderManualAuthPanel(
+                    <button
+                      type="button"
+                      onClick={() => {
+                        triggerClickSound();
+                        selfieInputRef.current?.click();
+                      }}
+                      title="Take or choose face selfie"
+                      aria-label="Take or choose face selfie"
+                      className="absolute -bottom-1 -right-1 w-7 h-7 rounded-full bg-blue-600 hover:bg-blue-700 border-2 border-white flex items-center justify-center shadow cursor-pointer"
+                    >
+                      <Camera className="w-3.5 h-3.5 text-white" />
+                    </button>
+                  </div>
+                  {userCoords && (
+                    <p className="text-xs text-slate-500">
+                      Current GPS: {userCoords.lat.toFixed(4)}°, {userCoords.lng.toFixed(4)}°
+                    </p>
+                  )}
+                  <div className="pt-1">
+                    {renderAuthFormContent(
+                      'light',
                       'Sign in or create an account to view your profile, ratings, posts, and listings.'
                     )}
                   </div>
-                )}
-              </div>
-            )}
-
-            {activeOverlay === 'settings' && (
-              <div className="space-y-4">
-                <div className="flex items-center justify-between">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      triggerClickSound();
-                      setActiveOverlay('menu');
-                    }}
-                    className="w-8 h-8 rounded-full bg-white/15 hover:bg-white/25 flex items-center justify-center cursor-pointer"
-                  >
-                    <ArrowLeft className="w-4 h-4 text-white" />
-                  </button>
-                  <h2 className="text-base font-semibold text-white">Settings</h2>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      triggerClickSound();
-                      setActiveOverlay(null);
-                    }}
-                    className="w-8 h-8 rounded-full bg-white/15 hover:bg-white/25 flex items-center justify-center cursor-pointer"
-                  >
-                    <X className="w-4 h-4 text-white" />
-                  </button>
                 </div>
-
-                <div className="space-y-2.5">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const next = !soundEnabled;
-                      setSoundEnabled(next);
-                      if (next) playClickSound(true);
-                    }}
-                    className="w-full flex items-center justify-between p-3.5 rounded-2xl bg-white/15 hover:bg-white/20 border border-white/20 text-sm cursor-pointer transition-colors"
-                  >
-                    <span className="flex items-center gap-2.5">
-                      {soundEnabled ? (
-                        <Volume2 className="w-4 h-4 text-blue-200" />
-                      ) : (
-                        <VolumeX className="w-4 h-4 text-white/60" />
-                      )}
-                      <span>Click Sounds</span>
-                    </span>
-                    <span
-                      className={`font-semibold ${
-                        soundEnabled ? 'text-emerald-200' : 'text-white/60'
-                      }`}
-                    >
-                      {soundEnabled ? 'On' : 'Off'}
-                    </span>
-                  </button>
-
-                  <div className="w-full flex items-center justify-between p-3.5 rounded-2xl bg-white/15 border border-white/20 text-sm">
-                    <span className="flex items-center gap-2.5">
-                      <Globe className="w-4 h-4 text-emerald-200" />
-                      <span>Currency</span>
-                    </span>
-                    <span className="font-semibold text-white">
-                      {userCurrency} ({userCountryName || userCountryCode})
-                    </span>
-                  </div>
-                </div>
-              </div>
-            )}
+              )}
+            </div>
           </div>
         </div>
       )}
@@ -11951,18 +15336,18 @@ export default function App() {
       {showTenantPopup && (
         <div
           onClick={() => setShowTenantPopup(false)}
-          className="fixed inset-0 z-[1200] bg-slate-950/60 backdrop-blur-md flex items-center justify-center p-4"
+          className="fixed inset-0 z-[1280] bg-slate-950/60 backdrop-blur-md flex items-center justify-center p-4"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-sm rounded-3xl bg-white/20 backdrop-blur-xl border border-white/30 shadow-2xl p-6 text-white space-y-4 max-h-[90vh] overflow-y-auto"
+            className="w-full max-w-sm rounded-3xl bg-white border border-slate-200 shadow-2xl p-6 text-slate-900 space-y-4 max-h-[90vh] overflow-y-auto"
           >
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
-                <div className="w-8 h-8 rounded-full bg-amber-400/25 border border-amber-300/45 flex items-center justify-center">
-                  <Building2 className="w-4 h-4 text-amber-200" />
+                <div className="w-8 h-8 rounded-full bg-amber-50 border border-amber-200 flex items-center justify-center">
+                  <Building2 className="w-4 h-4 text-amber-600" />
                 </div>
-                <h2 className="text-base font-semibold text-white">Tenant</h2>
+                <h2 className="text-base font-bold text-slate-900">Tenant</h2>
               </div>
               <button
                 type="button"
@@ -11971,40 +15356,40 @@ export default function App() {
                   setShowTenantPopup(false);
                 }}
                 aria-label="Close Tenant pop-up"
-                className="w-8 h-8 rounded-full bg-white/15 hover:bg-white/25 flex items-center justify-center cursor-pointer"
+                className="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 flex items-center justify-center cursor-pointer"
               >
-                <X className="w-4 h-4 text-white" />
+                <X className="w-4 h-4 text-slate-700" />
               </button>
             </div>
 
             {/* Total Profit Balance */}
-            <div className="p-4 rounded-2xl bg-gradient-to-br from-emerald-500/30 to-blue-500/25 border border-white/25 text-center space-y-1">
-              <div className="flex items-center justify-center gap-1.5 text-xs font-medium text-white/80">
-                <Wallet className="w-3.5 h-3.5 text-emerald-200" />
+            <div className="p-4 rounded-2xl bg-emerald-50 border border-emerald-200 text-center space-y-1">
+              <div className="flex items-center justify-center gap-1.5 text-xs font-semibold text-emerald-700">
+                <Wallet className="w-3.5 h-3.5 text-emerald-600" />
                 <span>Total Profit Balance</span>
               </div>
-              <div className="text-3xl font-bold tracking-tight text-white">
+              <div className="text-3xl font-bold tracking-tight text-slate-900">
                 {formatProfitCurrency(tenantAccount?.totalProfit ?? 0)}
               </div>
             </div>
 
             {/* Tenant Sub Profit & User Sub Profit Balances */}
             <div className="grid grid-cols-2 gap-2.5">
-              <div className="p-3.5 rounded-2xl bg-white/15 border border-white/20 space-y-1">
-                <div className="flex items-center gap-1.5 text-[11px] text-white/75">
-                  <Building2 className="w-3.5 h-3.5 text-amber-200 shrink-0" />
+              <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-1">
+                <div className="flex items-center gap-1.5 text-[11px] font-medium text-slate-600">
+                  <Building2 className="w-3.5 h-3.5 text-amber-600 shrink-0" />
                   <span>Tenant Sub Profit</span>
                 </div>
-                <div className="text-base font-bold text-white">
+                <div className="text-base font-bold text-slate-900">
                   {formatProfitCurrency(tenantAccount?.tenantSubProfit ?? 0)}
                 </div>
               </div>
-              <div className="p-3.5 rounded-2xl bg-white/15 border border-white/20 space-y-1">
-                <div className="flex items-center gap-1.5 text-[11px] text-white/75">
-                  <Users className="w-3.5 h-3.5 text-blue-200 shrink-0" />
+              <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-1">
+                <div className="flex items-center gap-1.5 text-[11px] font-medium text-slate-600">
+                  <Users className="w-3.5 h-3.5 text-blue-600 shrink-0" />
                   <span>User Sub Profit</span>
                 </div>
-                <div className="text-base font-bold text-white">
+                <div className="text-base font-bold text-slate-900">
                   {formatProfitCurrency(tenantAccount?.userSubProfit ?? 0)}
                 </div>
               </div>
@@ -12042,18 +15427,18 @@ export default function App() {
                   await handleCopyReferral();
                 };
                 return (
-                  <div className="p-3.5 rounded-2xl bg-white/15 border border-white/20 space-y-2.5">
+                  <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-2.5">
                     <div className="flex items-center justify-between">
-                      <span className="text-xs font-semibold text-white flex items-center gap-1.5">
-                        <Link2 className="w-3.5 h-3.5 text-amber-200" />
+                      <span className="text-xs font-semibold text-slate-900 flex items-center gap-1.5">
+                        <Link2 className="w-3.5 h-3.5 text-amber-600" />
                         <span>Tenant Referral Link</span>
                       </span>
-                      <span className="text-[11px] text-emerald-200 font-medium">
+                      <span className="text-[11px] text-emerald-700 font-semibold">
                         {myNetworkReferrals.length} in network
                       </span>
                     </div>
 
-                    <p className="text-[11px] text-white/75">
+                    <p className="text-[11px] text-slate-600">
                       Share your link to invite tenants &amp; users and grow your network.
                     </p>
 
@@ -12062,23 +15447,23 @@ export default function App() {
                       readOnly
                       value={referralLink}
                       onFocus={(e) => e.target.select()}
-                      className="w-full px-3 py-2 rounded-xl bg-slate-950/50 border border-white/20 text-xs text-white/90 focus:outline-none"
+                      className="w-full px-3 py-2 rounded-xl bg-white border border-slate-200 text-xs text-slate-800 focus:outline-none"
                     />
 
                     <div className="grid grid-cols-2 gap-2">
                       <button
                         type="button"
                         onClick={() => void handleCopyReferral()}
-                        className="py-2 rounded-xl bg-white/20 hover:bg-white/30 border border-white/25 text-xs font-semibold text-white flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+                        className="py-2 rounded-xl bg-white hover:bg-slate-100 border border-slate-200 text-xs font-semibold text-slate-800 flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
                       >
                         {tenantCopied ? (
                           <>
-                            <Check className="w-3.5 h-3.5 text-emerald-300" />
+                            <Check className="w-3.5 h-3.5 text-emerald-600" />
                             <span>Copied!</span>
                           </>
                         ) : (
                           <>
-                            <Copy className="w-3.5 h-3.5" />
+                            <Copy className="w-3.5 h-3.5 text-slate-600" />
                             <span>Copy Link</span>
                           </>
                         )}
@@ -12094,15 +15479,15 @@ export default function App() {
                     </div>
 
                     {myNetworkReferrals.length > 0 && (
-                      <div className="pt-2 border-t border-white/15 space-y-1.5 max-h-28 overflow-y-auto">
-                        <p className="text-[11px] font-medium text-white/75">Network Members</p>
+                      <div className="pt-2 border-t border-slate-200 space-y-1.5 max-h-28 overflow-y-auto">
+                        <p className="text-[11px] font-semibold text-slate-600">Network Members</p>
                         {myNetworkReferrals.map((ref) => (
                           <div
                             key={ref.id}
-                            className="px-2.5 py-1.5 rounded-lg bg-white/10 text-xs text-white flex items-center justify-between"
+                            className="px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 text-xs text-slate-900 flex items-center justify-between"
                           >
-                            <span className="truncate">{ref.referredUserName}</span>
-                            <span className="text-[10px] text-emerald-200 shrink-0">Joined</span>
+                            <span className="truncate font-medium">{ref.referredUserName}</span>
+                            <span className="text-[10px] font-semibold text-emerald-700 shrink-0">Joined</span>
                           </div>
                         ))}
                       </div>
@@ -12157,6 +15542,1081 @@ export default function App() {
         </div>
       )}
 
+      {/* Facebook Marketplace-Style Full-Screen View */}
+      {showMarketplaceFullScreen && (() => {
+        const mktSearch = marketplaceSearchQuery.trim().toLowerCase();
+        const parseNumericPrice = (price: string): number => {
+          const cleaned = price.replace(/[^0-9.]/g, '');
+          const n = Number(cleaned);
+          return Number.isFinite(n) ? n : 0;
+        };
+
+        const myBoughtListingIds = new Set(myItemOrders.map((o) => o.listingId));
+        const myRequestedListingIds = new Set(myBuyRequests.map((r) => r.listingId));
+
+        // Combine liveListings + user's own ownerListings + bought items (deduped)
+        const listingPoolMap = new Map<string, LiveListing>();
+        liveListings.forEach((l) => listingPoolMap.set(l.id, l));
+        if (marketplaceTab === 'selling' || marketplaceTab === 'buying') {
+          ownerListings.forEach((l) => {
+            if (!listingPoolMap.has(l.id)) listingPoolMap.set(l.id, l);
+          });
+        }
+        const allPoolListings = Array.from(listingPoolMap.values());
+
+        const listingsWithPlace = allPoolListings.map((listing) => {
+          const { province, location } = extractProvinceAndLocation(listing.locationName);
+          const distMeters = userCoords
+            ? haversineDistanceMeters(userCoords.lat, userCoords.lng, listing.lat, listing.lng)
+            : null;
+          return { listing, province, location, distMeters };
+        });
+
+        const provinceCounts = new Map<string, number>();
+        listingsWithPlace.forEach(({ listing, province }) => {
+          if (marketplaceTab === 'selling') {
+            if (!currentUser || listing.sellerId !== currentUser.uid) return;
+          } else if (marketplaceTab === 'buying') {
+            if (!myBoughtListingIds.has(listing.id) && !myRequestedListingIds.has(listing.id)) return;
+          } else if (listing.status !== 'live') {
+            return;
+          }
+          provinceCounts.set(province, (provinceCounts.get(province) ?? 0) + 1);
+        });
+        const provinceOptions = Array.from(provinceCounts.entries()).sort((a, b) =>
+          a[0].localeCompare(b[0])
+        );
+
+        const locationCounts = new Map<string, number>();
+        listingsWithPlace.forEach(({ listing, province, location }) => {
+          if (marketplaceTab === 'selling') {
+            if (!currentUser || listing.sellerId !== currentUser.uid) return;
+          } else if (marketplaceTab === 'buying') {
+            if (!myBoughtListingIds.has(listing.id) && !myRequestedListingIds.has(listing.id)) return;
+          } else if (listing.status !== 'live') {
+            return;
+          }
+          if (marketplaceProvinceFilter !== 'all' && province !== marketplaceProvinceFilter) return;
+          locationCounts.set(location, (locationCounts.get(location) ?? 0) + 1);
+        });
+        const locationOptions = Array.from(locationCounts.entries()).sort((a, b) =>
+          a[0].localeCompare(b[0])
+        );
+
+        const filteredListings = listingsWithPlace
+          .filter(({ listing, province, location, distMeters }) => {
+            if (marketplaceTab === 'selling') {
+              if (!currentUser || listing.sellerId !== currentUser.uid) return false;
+            } else if (marketplaceTab === 'buying') {
+              if (!myBoughtListingIds.has(listing.id) && !myRequestedListingIds.has(listing.id)) {
+                return false;
+              }
+            } else {
+              if (listing.status !== 'live') return false;
+              if (marketplaceTab === 'nearby' && distMeters !== null && distMeters > 50000) {
+                return false;
+              }
+            }
+            if (marketplaceProvinceFilter !== 'all' && province !== marketplaceProvinceFilter) {
+              return false;
+            }
+            if (marketplaceLocationFilter !== 'all' && location !== marketplaceLocationFilter) {
+              return false;
+            }
+            if (!mktSearch) return true;
+            return (
+              listing.title.toLowerCase().includes(mktSearch) ||
+              listing.details.toLowerCase().includes(mktSearch) ||
+              listing.sellerName.toLowerCase().includes(mktSearch) ||
+              listing.locationName.toLowerCase().includes(mktSearch) ||
+              province.toLowerCase().includes(mktSearch) ||
+              location.toLowerCase().includes(mktSearch)
+            );
+          })
+          .sort((a, b) => {
+            const effectiveSort =
+              marketplaceTab === 'nearby' && marketplaceSort === 'newest'
+                ? 'nearest'
+                : marketplaceSort;
+            if (effectiveSort === 'nearest') {
+              const da = a.distMeters ?? Number.MAX_SAFE_INTEGER;
+              const db = b.distMeters ?? Number.MAX_SAFE_INTEGER;
+              return da - db;
+            }
+            if (effectiveSort === 'price_asc') {
+              return parseNumericPrice(a.listing.price) - parseNumericPrice(b.listing.price);
+            }
+            if (effectiveSort === 'price_desc') {
+              return parseNumericPrice(b.listing.price) - parseNumericPrice(a.listing.price);
+            }
+            return (b.listing.createdAtMs ?? 0) - (a.listing.createdAtMs ?? 0);
+          });
+
+        const selectedMktListing = marketplaceSelectedListingId
+          ? liveListingsById.get(marketplaceSelectedListingId) ??
+            ownerListings.find((l) => l.id === marketplaceSelectedListingId) ??
+            null
+          : null;
+
+        const selectedMktIsSeller = Boolean(
+          selectedMktListing && currentUser && currentUser.uid === selectedMktListing.sellerId
+        );
+        const selectedMktIsLive = Boolean(
+          selectedMktListing && liveListingsById.has(selectedMktListing.id)
+        );
+        const selectedMktOrder = selectedMktListing && currentUser
+          ? myItemOrders.find((o) => o.listingId === selectedMktListing.id) ??
+            sellerItemOrders.find((o) => o.listingId === selectedMktListing.id) ??
+            null
+          : null;
+        const selectedMktBuyReq = selectedMktListing && currentUser
+          ? myBuyRequests.find((r) => r.listingId === selectedMktListing.id) ?? null
+          : null;
+        const selectedMktViewing = selectedMktListing && currentUser
+          ? myListingViewings.find((v) => v.listingId === selectedMktListing.id) ?? null
+          : null;
+        const selectedMktIncomingBuyReqs = selectedMktListing && selectedMktIsSeller
+          ? incomingBuyRequests.filter(
+              (r) => r.listingId === selectedMktListing.id && r.status === 'pending'
+            )
+          : [];
+        const selectedMktDist = selectedMktListing && userCoords
+          ? haversineDistanceMeters(
+              userCoords.lat,
+              userCoords.lng,
+              selectedMktListing.lat,
+              selectedMktListing.lng
+            )
+          : null;
+
+        return (
+          <div className="fixed inset-0 z-[1250] bg-[#F0F2F5] text-slate-900 flex flex-col">
+            <FloatingToolsWallpaper />
+            {/* Top Bar (Facebook Marketplace Style) */}
+            <header className="relative z-10 w-full px-3 sm:px-5 py-2.5 bg-white border-b border-slate-200 shadow-xs shrink-0 flex items-center justify-between gap-2.5 sm:gap-4">
+              <div className="flex items-center gap-2.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    triggerClickSound();
+                    setMarketplaceSelectedListingId(null);
+                    setShowMarketplaceFullScreen(false);
+                    setActiveOverlay('menu');
+                  }}
+                  aria-label="Back to Menu"
+                  className="w-10 h-10 rounded-full bg-slate-100 hover:bg-slate-200 flex items-center justify-center cursor-pointer transition-colors"
+                >
+                  <ArrowLeft className="w-5 h-5 text-slate-700" />
+                </button>
+                <div className="flex items-center gap-2">
+                  <div className="w-9 h-9 rounded-full bg-blue-600 flex items-center justify-center shadow-xs shrink-0">
+                    <Store className="w-5 h-5 text-white" />
+                  </div>
+                  <h1 className="text-lg sm:text-xl font-bold tracking-tight text-slate-900 whitespace-nowrap hidden sm:block">
+                    Marketplace
+                  </h1>
+                </div>
+              </div>
+
+              <div className="relative flex-1 max-w-xl flex items-center">
+                <Search className="w-4 h-4 text-slate-400 absolute left-3.5 pointer-events-none" />
+                <input
+                  type="text"
+                  value={marketplaceSearchQuery}
+                  onChange={(e) => setMarketplaceSearchQuery(e.target.value)}
+                  placeholder="Search Marketplace..."
+                  className="w-full bg-[#F0F2F5] focus:bg-white text-slate-900 placeholder-slate-500 text-sm pl-10 pr-9 py-2.5 rounded-full border border-transparent focus:border-blue-500/40 focus:outline-none focus:ring-2 focus:ring-blue-500/20 transition-all"
+                />
+                {marketplaceSearchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setMarketplaceSearchQuery('')}
+                    aria-label="Clear search"
+                    className="absolute right-3 text-slate-400 hover:text-slate-600 p-1 cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                )}
+              </div>
+
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    triggerClickSound();
+                    setMarketplaceSelectedListingId(null);
+                    setShowMarketplaceFullScreen(false);
+                    setFormError(null);
+                    setActiveOverlay('sell');
+                  }}
+                  className="h-10 px-3.5 sm:px-4 rounded-full bg-blue-600 hover:bg-blue-700 text-white text-xs sm:text-sm font-semibold flex items-center gap-1.5 cursor-pointer transition-colors shadow-xs whitespace-nowrap"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>Sell</span>
+                </button>
+              </div>
+            </header>
+
+            {/* Mobile Segmented Tabs & Location Chips */}
+            <div className="lg:hidden bg-white border-b border-slate-200 px-3 py-2.5 space-y-2 shrink-0">
+              <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+                {(
+                  [
+                    { id: 'browse', label: 'Browse all' },
+                    { id: 'nearby', label: 'Local' },
+                    { id: 'selling', label: 'Selling' },
+                    { id: 'buying', label: 'Buying' },
+                  ] as const
+                ).map((tab) => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => {
+                      triggerClickSound();
+                      setMarketplaceTab(tab.id);
+                    }}
+                    className={`px-3.5 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors shrink-0 ${
+                      marketplaceTab === tab.id
+                        ? 'bg-blue-50 text-blue-700 border border-blue-200'
+                        : 'bg-slate-100 text-slate-700 hover:bg-slate-200 border border-transparent'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+                <select
+                  value={marketplaceSort}
+                  onChange={(e) =>
+                    setMarketplaceSort(
+                      e.target.value as 'newest' | 'price_asc' | 'price_desc' | 'nearest'
+                    )
+                  }
+                  aria-label="Sort listings"
+                  className="ml-auto px-2.5 py-1.5 rounded-full bg-slate-100 text-slate-700 text-xs font-medium border border-slate-200 focus:outline-none cursor-pointer shrink-0"
+                >
+                  <option value="newest">Newest</option>
+                  <option value="nearest">Nearest</option>
+                  <option value="price_asc">Price: Low to High</option>
+                  <option value="price_desc">Price: High to Low</option>
+                </select>
+              </div>
+
+              {provinceOptions.length > 0 && (
+                <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+                  <MapPin className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      triggerClickSound();
+                      setMarketplaceProvinceFilter('all');
+                      setMarketplaceLocationFilter('all');
+                    }}
+                    className={`px-2.5 py-1 rounded-full text-[11px] font-medium whitespace-nowrap cursor-pointer shrink-0 ${
+                      marketplaceProvinceFilter === 'all'
+                        ? 'bg-slate-900 text-white'
+                        : 'bg-slate-100 text-slate-700'
+                    }`}
+                  >
+                    All locations
+                  </button>
+                  {provinceOptions.map(([prov, count]) => (
+                    <button
+                      key={`mob-prov-${prov}`}
+                      type="button"
+                      onClick={() => {
+                        triggerClickSound();
+                        setMarketplaceProvinceFilter(prov);
+                        setMarketplaceLocationFilter('all');
+                      }}
+                      className={`px-2.5 py-1 rounded-full text-[11px] font-medium whitespace-nowrap cursor-pointer shrink-0 ${
+                        marketplaceProvinceFilter === prov
+                          ? 'bg-slate-900 text-white'
+                          : 'bg-slate-100 text-slate-700'
+                      }`}
+                    >
+                      {prov} ({count})
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Body: Desktop Left Sidebar + Responsive Product Grid */}
+            <div className="flex-1 min-h-0 flex">
+              {/* Desktop Left Sidebar (Facebook Marketplace Navigation) */}
+              <aside className="hidden lg:flex lg:w-72 xl:w-80 flex-col bg-white border-r border-slate-200 p-4 gap-5 overflow-y-auto shrink-0">
+                <div className="space-y-1">
+                  <p className="px-2 pb-1 text-xs font-semibold text-slate-500 uppercase tracking-wider">
+                    Browse
+                  </p>
+                  {(
+                    [
+                      { id: 'browse', label: 'Browse all', icon: Store },
+                      { id: 'nearby', label: 'Local nearby', icon: MapPin },
+                      { id: 'selling', label: 'Selling', icon: Tag },
+                      { id: 'buying', label: 'Buying', icon: ShoppingBag },
+                    ] as const
+                  ).map((item) => {
+                    const IconComp = item.icon;
+                    const active = marketplaceTab === item.id;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => {
+                          triggerClickSound();
+                          setMarketplaceTab(item.id);
+                        }}
+                        className={`w-full px-2.5 py-2 rounded-xl flex items-center gap-3 text-sm font-medium cursor-pointer transition-colors ${
+                          active
+                            ? 'bg-blue-50 text-blue-700 font-semibold'
+                            : 'text-slate-700 hover:bg-slate-100'
+                        }`}
+                      >
+                        <span
+                          className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 ${
+                            active
+                              ? 'bg-blue-600 text-white'
+                              : 'bg-slate-200/80 text-slate-700'
+                          }`}
+                        >
+                          <IconComp className="w-4 h-4" />
+                        </span>
+                        <span>{item.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    triggerClickSound();
+                    setMarketplaceSelectedListingId(null);
+                    setShowMarketplaceFullScreen(false);
+                    setFormError(null);
+                    setActiveOverlay('sell');
+                  }}
+                  className="w-full py-2.5 px-4 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-700 text-sm font-semibold flex items-center justify-center gap-2 cursor-pointer transition-colors"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>Create new listing</span>
+                </button>
+
+                <div className="border-t border-slate-200 pt-4 space-y-2.5">
+                  <p className="text-xs font-semibold text-slate-500 uppercase tracking-wider">
+                    Sort by
+                  </p>
+                  <select
+                    value={marketplaceSort}
+                    onChange={(e) =>
+                      setMarketplaceSort(
+                        e.target.value as 'newest' | 'price_asc' | 'price_desc' | 'nearest'
+                      )
+                    }
+                    className="w-full px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200/70 text-slate-800 text-sm font-medium border border-slate-200 focus:outline-none focus:ring-2 focus:ring-blue-500/25 cursor-pointer"
+                  >
+                    <option value="newest">Newest first</option>
+                    <option value="nearest">Nearest to you</option>
+                    <option value="price_asc">Price: Lowest first</option>
+                    <option value="price_desc">Price: Highest first</option>
+                  </select>
+                </div>
+
+                <div className="border-t border-slate-200 pt-4 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <p className="text-xs font-semibold text-slate-500 uppercase tracking-wider">
+                      Locations
+                    </p>
+                    {(marketplaceProvinceFilter !== 'all' ||
+                      marketplaceLocationFilter !== 'all') && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          triggerClickSound();
+                          setMarketplaceProvinceFilter('all');
+                          setMarketplaceLocationFilter('all');
+                        }}
+                        className="text-xs font-medium text-blue-600 hover:underline cursor-pointer"
+                      >
+                        Reset
+                      </button>
+                    )}
+                  </div>
+                  <div className="space-y-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        triggerClickSound();
+                        setMarketplaceProvinceFilter('all');
+                        setMarketplaceLocationFilter('all');
+                      }}
+                      className={`w-full px-2.5 py-2 rounded-xl text-left text-xs font-medium flex items-center justify-between cursor-pointer transition-colors ${
+                        marketplaceProvinceFilter === 'all'
+                          ? 'bg-slate-900 text-white'
+                          : 'text-slate-700 hover:bg-slate-100'
+                      }`}
+                    >
+                      <span>All areas</span>
+                      <span className="tabular-nums opacity-80">{liveListings.length}</span>
+                    </button>
+                    {provinceOptions.map(([prov, count]) => (
+                      <button
+                        key={`desk-prov-${prov}`}
+                        type="button"
+                        onClick={() => {
+                          triggerClickSound();
+                          setMarketplaceProvinceFilter(prov);
+                          setMarketplaceLocationFilter('all');
+                        }}
+                        className={`w-full px-2.5 py-2 rounded-xl text-left text-xs font-medium flex items-center justify-between cursor-pointer transition-colors ${
+                          marketplaceProvinceFilter === prov
+                            ? 'bg-slate-900 text-white'
+                            : 'text-slate-700 hover:bg-slate-100'
+                        }`}
+                      >
+                        <span className="truncate">{prov}</span>
+                        <span className="tabular-nums opacity-80">{count}</span>
+                      </button>
+                    ))}
+                  </div>
+
+                  {marketplaceProvinceFilter !== 'all' && locationOptions.length > 1 && (
+                    <div className="pt-2 space-y-1">
+                      <p className="text-[11px] font-semibold text-slate-500">Cities & Areas</p>
+                      <div className="flex flex-wrap gap-1.5">
+                        {locationOptions.map(([loc, count]) => (
+                          <button
+                            key={`desk-loc-${loc}`}
+                            type="button"
+                            onClick={() => {
+                              triggerClickSound();
+                              setMarketplaceLocationFilter(
+                                marketplaceLocationFilter === loc ? 'all' : loc
+                              );
+                            }}
+                            className={`px-2.5 py-1 rounded-lg text-[11px] font-medium cursor-pointer transition-colors ${
+                              marketplaceLocationFilter === loc
+                                ? 'bg-blue-600 text-white'
+                                : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
+                            }`}
+                          >
+                            {loc} ({count})
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </aside>
+
+              {/* Main Marketplace Feed Grid */}
+              <main className="flex-1 min-h-0 overflow-y-auto p-3.5 sm:p-6">
+                <div className="max-w-7xl mx-auto space-y-4">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <h2 className="text-base sm:text-xl font-bold text-slate-900">
+                      {marketplaceTab === 'browse'
+                        ? "Today's picks"
+                        : marketplaceTab === 'nearby'
+                        ? 'Local picks near you'
+                        : marketplaceTab === 'selling'
+                        ? 'Your selling listings'
+                        : 'Your buying activity'}
+                    </h2>
+                    <div className="flex items-center gap-2 text-xs sm:text-sm text-blue-600 font-medium">
+                      <MapPin className="w-4 h-4 shrink-0" />
+                      <span>
+                        {marketplaceLocationFilter !== 'all'
+                          ? marketplaceLocationFilter
+                          : marketplaceProvinceFilter !== 'all'
+                          ? marketplaceProvinceFilter
+                          : 'All areas'}
+                      </span>
+                      <span className="text-slate-400">·</span>
+                      <span className="text-slate-600 tabular-nums">
+                        {filteredListings.length} item{filteredListings.length === 1 ? '' : 's'}
+                      </span>
+                    </div>
+                  </div>
+
+                  {filteredListings.length === 0 ? (
+                    <div className="bg-white rounded-2xl border border-slate-200 p-10 text-center space-y-3 shadow-xs">
+                      <div className="w-14 h-14 rounded-full bg-slate-100 mx-auto flex items-center justify-center">
+                        <Store className="w-7 h-7 text-slate-400" />
+                      </div>
+                      <div className="space-y-1">
+                        <p className="text-base font-semibold text-slate-900">
+                          {marketplaceTab === 'selling'
+                            ? "You haven't listed any items yet"
+                            : marketplaceTab === 'buying'
+                            ? 'No buying requests or orders yet'
+                            : 'No items match your search'}
+                        </p>
+                        <p className="text-xs text-slate-500">
+                          {marketplaceTab === 'selling'
+                            ? 'Post an item for sale and buyers nearby can find it on the map and Marketplace.'
+                            : 'Try clearing filters or browsing all locations.'}
+                        </p>
+                      </div>
+                      <div className="flex items-center justify-center gap-2 pt-1">
+                        {(marketplaceSearchQuery ||
+                          marketplaceProvinceFilter !== 'all' ||
+                          marketplaceLocationFilter !== 'all' ||
+                          marketplaceTab !== 'browse') && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              triggerClickSound();
+                              setMarketplaceSearchQuery('');
+                              setMarketplaceProvinceFilter('all');
+                              setMarketplaceLocationFilter('all');
+                              setMarketplaceTab('browse');
+                            }}
+                            className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold cursor-pointer"
+                          >
+                            Browse all items
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            triggerClickSound();
+                            setShowMarketplaceFullScreen(false);
+                            setFormError(null);
+                            setActiveOverlay('sell');
+                          }}
+                          className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold cursor-pointer"
+                        >
+                          Sell an item
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-3 sm:gap-4">
+                      {filteredListings.map(({ listing, distMeters }) => {
+                        const thumb =
+                          listing.imageUrls?.[0] && isSafeImageSrc(listing.imageUrls[0])
+                            ? listing.imageUrls[0]
+                            : null;
+                        const imgCount = listing.imageUrls?.length ?? 0;
+                        return (
+                          <button
+                            key={`mkt-card-${listing.id}`}
+                            type="button"
+                            onClick={() => {
+                              triggerClickSound();
+                              setMarketplaceDetailImageIndex(0);
+                              setConfirmBuyListingId(null);
+                              setShowViewingFormForListingId(null);
+                              setViewingFormError(null);
+                              setMarketplaceSelectedListingId(listing.id);
+                            }}
+                            className="group text-left flex flex-col focus:outline-none cursor-pointer"
+                          >
+                            <div className="relative w-full aspect-square rounded-xl overflow-hidden bg-slate-200 border border-slate-200/80 shadow-xs">
+                              {thumb ? (
+                                <img
+                                  src={thumb}
+                                  alt={listing.title}
+                                  referrerPolicy="no-referrer"
+                                  className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-200"
+                                />
+                              ) : (
+                                <div className="w-full h-full bg-gradient-to-br from-slate-200 via-slate-100 to-slate-200 flex flex-col items-center justify-center p-3 text-slate-500">
+                                  <ShoppingBag className="w-8 h-8 mb-1.5 text-slate-400" />
+                                  <span className="text-[11px] font-medium text-center line-clamp-2">
+                                    {listing.title}
+                                  </span>
+                                </div>
+                              )}
+                              {listing.status === 'sold' && (
+                                <div className="absolute inset-x-0 bottom-0 bg-slate-950/75 text-white text-[11px] font-semibold text-center py-1">
+                                  Sold
+                                </div>
+                              )}
+                              {imgCount > 1 && listing.status !== 'sold' && (
+                                <span className="absolute bottom-2 right-2 px-1.5 py-0.5 rounded-md bg-slate-950/70 text-white text-[10px] font-semibold tabular-nums">
+                                  1/{imgCount}
+                                </span>
+                              )}
+                            </div>
+
+                            <div className="pt-2 px-0.5 space-y-0.5 min-w-0">
+                              <p className="text-[15px] sm:text-base font-bold text-slate-900 tabular-nums leading-snug truncate">
+                                {listing.price}
+                              </p>
+                              <p className="text-xs sm:text-sm font-medium text-slate-800 line-clamp-1">
+                                {listing.title}
+                              </p>
+                              <p className="text-[11px] sm:text-xs text-slate-500 truncate">
+                                {listing.locationName}
+                                {distMeters !== null ? ` · ${formatDistance(distMeters)}` : ''}
+                              </p>
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              </main>
+            </div>
+
+            {/* Facebook Marketplace Item Detail Modal */}
+            {selectedMktListing && (() => {
+              const imgs = (selectedMktListing.imageUrls ?? []).filter((u) => isSafeImageSrc(u));
+              const activeIdx = imgs.length > 0 ? Math.min(marketplaceDetailImageIndex, imgs.length - 1) : 0;
+              const activeImg = imgs[activeIdx] ?? null;
+              const isViewingOpen = showViewingFormForListingId === selectedMktListing.id;
+              const isBuyConfirmOpen = confirmBuyListingId === selectedMktListing.id;
+              const sellerAvatar =
+                currentUser && selectedMktListing.sellerId === currentUser.uid && effectiveSelfie
+                  ? effectiveSelfie
+                  : selectedMktListing.sellerPhotoUrl;
+
+              return (
+                <div
+                  onClick={() => {
+                    setMarketplaceSelectedListingId(null);
+                    setShowViewingFormForListingId(null);
+                    setConfirmBuyListingId(null);
+                  }}
+                  className="fixed inset-0 z-[1350] bg-slate-950/75 backdrop-blur-sm flex items-center justify-center p-2 sm:p-5 overflow-y-auto"
+                >
+                  <div
+                    onClick={(e) => e.stopPropagation()}
+                    className="w-full max-w-4xl bg-white rounded-2xl shadow-2xl overflow-hidden grid grid-cols-1 md:grid-cols-[1.15fr_0.85fr] max-h-[92vh]"
+                  >
+                    {/* Left: Product Photo Showcase */}
+                    <div className="bg-slate-950 relative flex flex-col justify-center min-h-[260px] sm:min-h-[340px] max-h-[55vh] md:max-h-[92vh]">
+                      {activeImg ? (
+                        <img
+                          src={activeImg}
+                          alt={selectedMktListing.title}
+                          referrerPolicy="no-referrer"
+                          className="w-full h-full object-contain max-h-[55vh] md:max-h-[82vh]"
+                        />
+                      ) : (
+                        <div className="w-full h-64 flex flex-col items-center justify-center text-slate-400">
+                          <ShoppingBag className="w-12 h-12 mb-2 opacity-60" />
+                          <span className="text-xs">No photos provided</span>
+                        </div>
+                      )}
+
+                      {imgs.length > 1 && (
+                        <>
+                          <button
+                            type="button"
+                            aria-label="Previous photo"
+                            onClick={() => {
+                              triggerClickSound();
+                              setMarketplaceDetailImageIndex(
+                                (activeIdx - 1 + imgs.length) % imgs.length
+                              );
+                            }}
+                            className="absolute left-3 top-1/2 -translate-y-1/2 w-9 h-9 rounded-full bg-white hover:bg-slate-100 border border-slate-200 text-slate-900 flex items-center justify-center shadow-lg cursor-pointer"
+                          >
+                            <ChevronLeft className="w-5 h-5" />
+                          </button>
+                          <button
+                            type="button"
+                            aria-label="Next photo"
+                            onClick={() => {
+                              triggerClickSound();
+                              setMarketplaceDetailImageIndex((activeIdx + 1) % imgs.length);
+                            }}
+                            className="absolute right-3 top-1/2 -translate-y-1/2 w-9 h-9 rounded-full bg-white hover:bg-slate-100 border border-slate-200 text-slate-900 flex items-center justify-center shadow-lg cursor-pointer"
+                          >
+                            <ChevronRight className="w-5 h-5" />
+                          </button>
+                          <div className="absolute bottom-3 inset-x-0 flex justify-center gap-1.5 px-3 overflow-x-auto">
+                            {imgs.map((imgUrl, idx) => (
+                              <button
+                                key={`mkt-thumb-${idx}`}
+                                type="button"
+                                onClick={() => {
+                                  triggerClickSound();
+                                  setMarketplaceDetailImageIndex(idx);
+                                }}
+                                className={`w-11 h-11 rounded-lg overflow-hidden border-2 shrink-0 cursor-pointer ${
+                                  idx === activeIdx
+                                    ? 'border-blue-500 scale-105'
+                                    : 'border-white opacity-85 hover:opacity-100'
+                                }`}
+                              >
+                                <img src={imgUrl} alt="" className="w-full h-full object-cover" />
+                              </button>
+                            ))}
+                          </div>
+                        </>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          triggerClickSound();
+                          setMarketplaceSelectedListingId(null);
+                        }}
+                        aria-label="Back to listings"
+                        className="md:hidden absolute top-3 left-3 w-9 h-9 rounded-full bg-white hover:bg-slate-100 border border-slate-200 text-slate-900 flex items-center justify-center shadow cursor-pointer"
+                      >
+                        <ArrowLeft className="w-5 h-5 text-slate-700" />
+                      </button>
+                    </div>
+
+                    {/* Right: Item Info, Seller & Purchase Actions */}
+                    <div className="p-5 flex flex-col justify-between gap-4 overflow-y-auto max-h-[92vh]">
+                      <div className="space-y-4">
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="min-w-0 space-y-1">
+                            <h2 className="text-xl font-bold text-slate-900 leading-snug">
+                              {selectedMktListing.title}
+                            </h2>
+                            <p className="text-xl font-bold text-slate-900 tabular-nums">
+                              {selectedMktListing.price}
+                            </p>
+                            <p className="text-xs text-slate-500">
+                              {selectedMktOrder
+                                ? 'Purchased'
+                                : !selectedMktIsLive
+                                ? 'Sold'
+                                : 'Available'}
+                              {selectedMktDist !== null
+                                ? ` · ${formatDistance(selectedMktDist)} away`
+                                : ''}
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              triggerClickSound();
+                              setMarketplaceSelectedListingId(null);
+                            }}
+                            aria-label="Back to listings"
+                            className="hidden md:flex w-9 h-9 rounded-full bg-slate-100 hover:bg-slate-200 items-center justify-center shrink-0 cursor-pointer"
+                          >
+                            <ArrowLeft className="w-5 h-5 text-slate-700" />
+                          </button>
+                        </div>
+
+                        <div className="flex items-start justify-between gap-2 py-3 border-y border-slate-200">
+                          <div className="flex items-start gap-2 text-xs text-slate-700 min-w-0">
+                            <MapPin className="w-4 h-4 text-blue-600 shrink-0 mt-0.5" />
+                            <span className="break-words">{selectedMktListing.locationName}</span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              triggerClickSound();
+                              setMarketplaceSelectedListingId(null);
+                              setShowMarketplaceFullScreen(false);
+                              setSelectedListing(selectedMktListing);
+                              mapInstanceRef.current?.setView(
+                                [selectedMktListing.lat, selectedMktListing.lng],
+                                16,
+                                { animate: true }
+                              );
+                            }}
+                            className="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold shrink-0 cursor-pointer transition-colors"
+                          >
+                            Show on Map
+                          </button>
+                        </div>
+
+                        {selectedMktListing.details && (
+                          <div className="space-y-1">
+                            <p className="text-xs font-semibold text-slate-900">Details</p>
+                            <p className="text-sm text-slate-700 whitespace-pre-wrap leading-relaxed">
+                              {selectedMktListing.details}
+                            </p>
+                          </div>
+                        )}
+
+                        <div className="flex items-center gap-3 p-3 rounded-xl bg-slate-50 border border-slate-200">
+                          {sellerAvatar && isSafeImageSrc(sellerAvatar) ? (
+                            <img
+                              src={sellerAvatar}
+                              alt={selectedMktListing.sellerName}
+                              referrerPolicy="no-referrer"
+                              className="w-10 h-10 rounded-full object-cover border border-slate-200 shrink-0"
+                            />
+                          ) : (
+                            <div className="w-10 h-10 rounded-full bg-blue-600 flex items-center justify-center shrink-0">
+                              <UserIcon className="w-5 h-5 text-white" />
+                            </div>
+                          )}
+                          <div className="min-w-0">
+                            <p className="text-xs text-slate-500">Seller information</p>
+                            <p className="text-sm font-semibold text-slate-900 truncate">
+                              {selectedMktListing.sellerName}
+                            </p>
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Actions Footer */}
+                      <div className="space-y-2.5 pt-2 border-t border-slate-200">
+                        {!currentUser ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              triggerClickSound();
+                              setAuthError(null);
+                              setShowAuthModal(true);
+                            }}
+                            className="w-full py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold flex items-center justify-center gap-2 cursor-pointer"
+                          >
+                            <LogIn className="w-4 h-4" />
+                            <span>Sign in to Buy or Message</span>
+                          </button>
+                        ) : selectedMktIsSeller ? (
+                          <div className="space-y-2">
+                            {selectedMktIncomingBuyReqs.length > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  triggerClickSound();
+                                  setMarketplaceSelectedListingId(null);
+                                  setShowMarketplaceFullScreen(false);
+                                  setActiveBuyChatRequestId(selectedMktIncomingBuyReqs[0].id);
+                                  setBuyChatError(null);
+                                  setShowBuyApplicantsFullScreen(true);
+                                }}
+                                className="w-full py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold flex items-center justify-center gap-2 cursor-pointer"
+                              >
+                                <MessageCircle className="w-4 h-4" />
+                                <span>
+                                  View Buy Applicants ({selectedMktIncomingBuyReqs.length})
+                                </span>
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                void handleDeleteListing(selectedMktListing.id);
+                                setMarketplaceSelectedListingId(null);
+                              }}
+                              disabled={deletingListingId === selectedMktListing.id}
+                              className="w-full py-2.5 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-sm font-semibold flex items-center justify-center gap-2 cursor-pointer"
+                            >
+                              {deletingListingId === selectedMktListing.id ? (
+                                <Loader2 className="w-4 h-4 animate-spin" />
+                              ) : (
+                                <Trash2 className="w-4 h-4" />
+                              )}
+                              <span>Remove Listing</span>
+                            </button>
+                          </div>
+                        ) : selectedMktOrder ? (
+                          <div className="space-y-2">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                triggerClickSound();
+                                setMarketplaceSelectedListingId(null);
+                                setShowMarketplaceFullScreen(false);
+                                setActiveItemRoute({
+                                  id: selectedMktListing.id,
+                                  title: selectedMktListing.title,
+                                  locationName: selectedMktListing.locationName,
+                                  lat: selectedMktListing.lat,
+                                  lng: selectedMktListing.lng,
+                                });
+                              }}
+                              className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold flex items-center justify-center gap-2 cursor-pointer"
+                            >
+                              <Navigation className="w-4 h-4" />
+                              <span>Pickup Directions</span>
+                            </button>
+                            {selectedMktBuyReq && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  triggerClickSound();
+                                  setMarketplaceSelectedListingId(null);
+                                  setShowMarketplaceFullScreen(false);
+                                  setActiveBuyChatRequestId(selectedMktBuyReq.id);
+                                  setBuyChatError(null);
+                                  setShowBuyApplicantsFullScreen(true);
+                                }}
+                                className="w-full py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold flex items-center justify-center gap-2 cursor-pointer"
+                              >
+                                <MessageCircle className="w-4 h-4" />
+                                <span>Chat with Seller</span>
+                              </button>
+                            )}
+                          </div>
+                        ) : !selectedMktIsLive ? (
+                          <div className="py-2.5 px-3 rounded-xl bg-slate-100 text-center text-xs font-medium text-slate-600">
+                            This item is no longer available
+                          </div>
+                        ) : isBuyConfirmOpen ? (
+                          <div className="p-3 rounded-xl bg-blue-50 border border-blue-200 space-y-2.5">
+                            <p className="text-xs text-slate-800">
+                              Send buy inquiry for{' '}
+                              <span className="font-semibold">{selectedMktListing.title}</span> (
+                              {selectedMktListing.price})?
+                            </p>
+                            <input
+                              type="text"
+                              maxLength={300}
+                              value={buyNote}
+                              onChange={(e) => setBuyNote(e.target.value)}
+                              placeholder="Message seller (e.g., Is this still available?)"
+                              className="w-full px-3 py-2 rounded-lg bg-white border border-slate-200 text-slate-900 text-xs focus:outline-none focus:ring-2 focus:ring-blue-500/30"
+                            />
+                            <div className="flex gap-2">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  triggerClickSound();
+                                  void handleBuyItem(selectedMktListing);
+                                }}
+                                disabled={buyingListingId === selectedMktListing.id}
+                                className="flex-1 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
+                              >
+                                {buyingListingId === selectedMktListing.id ? (
+                                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                ) : (
+                                  <Send className="w-3.5 h-3.5" />
+                                )}
+                                <span>
+                                  {buyingListingId === selectedMktListing.id
+                                    ? 'Sending...'
+                                    : 'Send Buy Request'}
+                                </span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmBuyListingId(null)}
+                                className="px-3 py-2 rounded-lg bg-white border border-slate-200 text-slate-700 text-xs font-medium cursor-pointer"
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          </div>
+                        ) : isViewingOpen ? (
+                          <form
+                            onSubmit={(e) => void handleArrangeViewing(e, selectedMktListing)}
+                            className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2"
+                          >
+                            <p className="text-xs font-semibold text-slate-900">
+                              Arrange Viewing Time
+                            </p>
+                            <div className="grid grid-cols-2 gap-2">
+                              <input
+                                type="date"
+                                value={viewingDate}
+                                onChange={(e) => setViewingDate(e.target.value)}
+                                required
+                                className="px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 text-xs text-slate-900"
+                              />
+                              <input
+                                type="time"
+                                value={viewingTime}
+                                onChange={(e) => setViewingTime(e.target.value)}
+                                required
+                                className="px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 text-xs text-slate-900"
+                              />
+                            </div>
+                            <input
+                              type="text"
+                              maxLength={250}
+                              value={viewingNote}
+                              onChange={(e) => setViewingNote(e.target.value)}
+                              placeholder="Optional note..."
+                              className="w-full px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 text-xs text-slate-900"
+                            />
+                            {viewingFormError && (
+                              <p className="text-[11px] text-rose-600">{viewingFormError}</p>
+                            )}
+                            <div className="flex gap-2">
+                              <button
+                                type="submit"
+                                disabled={isSubmittingViewing}
+                                className="flex-1 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white text-xs font-semibold cursor-pointer"
+                              >
+                                {isSubmittingViewing ? 'Sending...' : 'Confirm Viewing'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setShowViewingFormForListingId(null)}
+                                className="px-3 py-2 rounded-lg bg-white border border-slate-200 text-slate-700 text-xs font-medium cursor-pointer"
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          </form>
+                        ) : (
+                          <div className="space-y-2">
+                            {selectedMktBuyReq?.status === 'pending' && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  triggerClickSound();
+                                  setMarketplaceSelectedListingId(null);
+                                  setShowMarketplaceFullScreen(false);
+                                  setActiveBuyChatRequestId(selectedMktBuyReq.id);
+                                  setBuyChatError(null);
+                                  setShowBuyApplicantsFullScreen(true);
+                                }}
+                                className="w-full py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold flex items-center justify-center gap-2 cursor-pointer"
+                              >
+                                <MessageCircle className="w-4 h-4" />
+                                <span>Chat with Seller</span>
+                              </button>
+                            )}
+                            <div className="flex gap-2">
+                              {selectedMktViewing?.status !== 'confirmed' && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    triggerClickSound();
+                                    setConfirmBuyListingId(null);
+                                    setViewingFormError(null);
+                                    setViewingDate(
+                                      selectedMktViewing?.viewDate || getTodayDateString()
+                                    );
+                                    setViewingTime(
+                                      selectedMktViewing?.viewTime || getDefaultTimeString()
+                                    );
+                                    setViewingNote(selectedMktViewing?.note || '');
+                                    setShowViewingFormForListingId(selectedMktListing.id);
+                                  }}
+                                  className="flex-1 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs sm:text-sm font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
+                                >
+                                  <Calendar className="w-4 h-4" />
+                                  <span>Arrange Viewing</span>
+                                </button>
+                              )}
+                              {selectedMktBuyReq?.status !== 'pending' && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    triggerClickSound();
+                                    setShowViewingFormForListingId(null);
+                                    setBuyNote(selectedMktBuyReq?.note || '');
+                                    setConfirmBuyListingId(selectedMktListing.id);
+                                  }}
+                                  className="flex-1 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs sm:text-sm font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
+                                >
+                                  <MessageCircle className="w-4 h-4" />
+                                  <span>Message & Buy</span>
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              );
+            })()}
+          </div>
+        );
+      })()}
+
       {/* Full-Screen Seekers View with Bottom Menu Bar & Province/Location Filtering */}
       {showSeekersFullScreen && (() => {
         const searchTerm = seekersSearchQuery.trim().toLowerCase();
@@ -12193,8 +16653,14 @@ export default function App() {
             locationName: srv.locationName,
             targetType: 'service' as const,
             targetId: srv.id,
-            lat: srv.lat,
-            lng: srv.lng,
+            lat:
+              srv.status === 'in_progress' && typeof srv.providerLat === 'number'
+                ? srv.providerLat
+                : srv.lat,
+            lng:
+              srv.status === 'in_progress' && typeof srv.providerLng === 'number'
+                ? srv.providerLng
+                : srv.lng,
             service: srv,
           })),
           ...seekersList.map((item) => {
@@ -12294,9 +16760,10 @@ export default function App() {
         const totalRequestsCount = activeIncomingHireRequests.length + myServiceHireRequests.length;
 
         return (
-          <div className="fixed inset-0 z-[1250] bg-slate-950/35 backdrop-blur-sm text-white flex flex-col">
+          <div className="fixed inset-0 z-[1250] bg-[#F0F2F5] text-slate-900 flex flex-col">
+            <FloatingToolsWallpaper />
             {/* Search Bar at the Very Top */}
-            <div className="w-full px-4 pt-4 pb-3 border-b border-slate-200 bg-white/95 backdrop-blur-xl text-slate-900 shadow-sm shrink-0">
+            <div className="relative z-10 w-full px-4 pt-4 pb-3 border-b border-slate-200 bg-white text-slate-900 shadow-sm shrink-0">
               <div className="max-w-2xl mx-auto flex items-center gap-2.5">
                 <button
                   type="button"
@@ -12331,26 +16798,14 @@ export default function App() {
                     </button>
                   )}
                 </div>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    triggerClickSound();
-                    setShowSeekersFullScreen(false);
-                  }}
-                  aria-label="Close Seekers"
-                  className="w-10 h-10 rounded-full bg-slate-100 hover:bg-slate-200 flex items-center justify-center shrink-0 cursor-pointer transition-colors"
-                >
-                  <X className="w-5 h-5 text-slate-700" />
-                </button>
               </div>
             </div>
 
             {/* Seekers Main Scrollable Content (Separated per Bottom Menu Tab) */}
-            <div className="flex-1 min-h-0 overflow-y-auto px-4 py-4">
+            <div className="relative z-10 flex-1 min-h-0 overflow-y-auto px-4 py-4">
               <div className="max-w-2xl mx-auto space-y-4 pb-4">
                 {/* Header Summary Bar */}
-                <div className="p-3.5 rounded-2xl bg-white/95 backdrop-blur-md border border-slate-200 text-slate-900 shadow-sm flex items-center justify-between gap-2">
+                <div className="p-3.5 rounded-2xl bg-white border border-slate-200 text-slate-900 shadow-sm flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2.5 min-w-0">
                     <div className="w-9 h-9 rounded-full bg-gradient-to-br from-cyan-500 to-blue-600 flex items-center justify-center shadow-sm shrink-0">
                       <SeekerLogo className="w-4 h-4 text-white" />
@@ -12392,7 +16847,7 @@ export default function App() {
 
                 {/* Province & Location Filter Bar (Shown on Trades and Seekers tabs) */}
                 {(seekersTab === 'services' || seekersTab === 'seekers') && (
-                  <div className="p-3.5 rounded-2xl bg-white/95 backdrop-blur-md border border-slate-200 text-slate-900 shadow-sm space-y-2.5">
+                  <div className="p-3.5 rounded-2xl bg-white border border-slate-200 text-slate-900 shadow-sm space-y-2.5">
                     <div className="flex items-center justify-between gap-2 flex-wrap">
                       <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-cyan-700">
                         <MapPin className="w-3.5 h-3.5" />
@@ -12487,7 +16942,7 @@ export default function App() {
                 {seekersTab === 'services' && (
                   <div className="space-y-2.5">
                     {filteredServices.length === 0 ? (
-                      <div className="p-6 rounded-3xl bg-white/95 backdrop-blur-md border border-slate-200 text-slate-900 text-center space-y-2.5 shadow-md">
+                      <div className="p-6 rounded-3xl bg-white border border-slate-200 text-slate-900 text-center space-y-2.5 shadow-md">
                         <div className="w-11 h-11 rounded-full bg-slate-100 flex items-center justify-center mx-auto">
                           <Briefcase className="w-5 h-5 text-slate-500" />
                         </div>
@@ -12515,7 +16970,7 @@ export default function App() {
                           return (
                             <div
                               key={srv.id}
-                              className="p-4 rounded-2xl bg-white/95 backdrop-blur-md border border-slate-200 text-slate-900 flex flex-col justify-between gap-3 shadow-lg"
+                              className="p-4 rounded-2xl bg-white border border-slate-200 text-slate-900 flex flex-col justify-between gap-3 shadow-lg"
                             >
                               <div className="flex items-start gap-3.5">
                                 <div className="relative shrink-0">
@@ -12540,9 +16995,20 @@ export default function App() {
                                     <p className="text-sm font-semibold text-slate-900 truncate">
                                       {srv.providerName}
                                     </p>
-                                    <span className="text-xs font-bold text-emerald-700 shrink-0">
-                                      {srv.rate}
-                                    </span>
+                                    <div className="flex items-center gap-2 shrink-0">
+                                      {srv.rating > 0 && (
+                                        <span className="inline-flex items-center gap-0.5 text-[11px] font-semibold text-amber-600">
+                                          <Star className="w-3 h-3 fill-amber-400 text-amber-500" />
+                                          {srv.rating.toFixed(1)}
+                                          {srv.ratingCount && srv.ratingCount > 0
+                                            ? ` (${srv.ratingCount})`
+                                            : ''}
+                                        </span>
+                                      )}
+                                      <span className="text-xs font-bold text-emerald-700">
+                                        {srv.rate}
+                                      </span>
+                                    </div>
                                   </div>
                                   <p className="text-xs text-cyan-700 font-semibold mt-0.5 truncate">
                                     {srv.title}
@@ -12556,12 +17022,20 @@ export default function App() {
                                   <button
                                     type="button"
                                     onClick={() => {
+                                      const viewLat =
+                                        srv.status === 'in_progress' && typeof srv.providerLat === 'number'
+                                          ? srv.providerLat
+                                          : srv.lat;
+                                      const viewLng =
+                                        srv.status === 'in_progress' && typeof srv.providerLng === 'number'
+                                          ? srv.providerLng
+                                          : srv.lng;
                                       triggerClickSound();
                                       setShowSeekersFullScreen(false);
                                       setSelectedPostId(null);
                                       setSelectedListing(null);
                                       setSelectedServiceId(srv.id);
-                                      mapInstanceRef.current?.setView([srv.lat, srv.lng], 15, {
+                                      mapInstanceRef.current?.setView([viewLat, viewLng], 15, {
                                         animate: true,
                                       });
                                     }}
@@ -12588,69 +17062,113 @@ export default function App() {
                                   </button>
                                 </div>
                               ) : myHireReq?.status === 'pending' ? (
-                                <div className="w-full py-2 px-3 rounded-xl bg-amber-50 border border-amber-200 flex items-center justify-center gap-2 text-xs text-amber-800 font-medium">
-                                  <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0 text-amber-600" />
-                                  <span>Waiting for seeker to accept...</span>
-                                </div>
-                              ) : myHireReq?.status === 'accepted' ? (
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    triggerClickSound();
-                                    setShowSeekersFullScreen(false);
-                                    setHirerTrackingServiceId(srv.id);
-                                    setSelectedServiceId(srv.id);
-                                    mapInstanceRef.current?.setView([srv.lat, srv.lng], 15, {
-                                      animate: true,
-                                    });
-                                  }}
-                                  className="w-full py-2 px-3 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-center text-xs text-emerald-700 font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
-                                >
-                                  <Navigation className="w-3.5 h-3.5" />
-                                  <span>Accepted! Track on Map</span>
-                                </button>
-                              ) : (
                                 <div className="flex gap-2">
+                                  <div className="flex-1 py-2 px-3 rounded-xl bg-amber-50 border border-amber-200 flex items-center justify-center gap-2 text-xs text-amber-800 font-medium">
+                                    <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0 text-amber-600" />
+                                    <span>Waiting for seeker...</span>
+                                  </div>
                                   <button
                                     type="button"
-                                    disabled={isQuickHiringServiceId === srv.id}
-                                    onClick={() => {
-                                      triggerClickSound();
-                                      void handleQuickHireService(srv);
-                                    }}
-                                    className="flex-1 py-2.5 rounded-xl bg-cyan-600 hover:bg-cyan-700 disabled:opacity-60 text-white text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+                                    onClick={() =>
+                                      handleOpenCancelGigModal('hirer', srv, myHireReq)
+                                    }
+                                    className="px-3 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-xs font-semibold cursor-pointer shrink-0"
                                   >
-                                    {isQuickHiringServiceId === srv.id ? (
-                                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                                    ) : (
-                                      <Check className="w-3.5 h-3.5" />
+                                    Cancel
+                                  </button>
+                                </div>
+                              ) : myHireReq?.status === 'accepted' ||
+                                (currentUser &&
+                                  srv.hiredByUserId === currentUser.uid &&
+                                  srv.status === 'in_progress') ? (
+                                <div className="space-y-2">
+                                  <div className="flex gap-2">
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        triggerClickSound();
+                                        setShowSeekersFullScreen(false);
+                                        setHirerTrackingServiceId(srv.id);
+                                        setSelectedServiceId(srv.id);
+                                        mapInstanceRef.current?.setView([srv.lat, srv.lng], 15, {
+                                          animate: true,
+                                        });
+                                      }}
+                                      className="flex-1 py-2 px-3 rounded-xl bg-cyan-50 hover:bg-cyan-100 border border-cyan-200 text-center text-xs text-cyan-800 font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
+                                    >
+                                      <Navigation className="w-3.5 h-3.5" />
+                                      <span>Track on Map</span>
+                                    </button>
+                                    {currentUser &&
+                                      srv.hiredByUserId === currentUser.uid &&
+                                      srv.status === 'in_progress' && (
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            triggerClickSound();
+                                            setRatingError(null);
+                                            setRatingTargetPost(null);
+                                            setRatingTargetService(srv);
+                                            setRatingStars(5);
+                                            setRatingComment('');
+                                          }}
+                                          className="flex-1 py-2 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
+                                        >
+                                          <CheckCircle2 className="w-3.5 h-3.5" />
+                                          <span>Gig Completed</span>
+                                        </button>
+                                      )}
+                                  </div>
+                                  {currentUser &&
+                                    srv.hiredByUserId === currentUser.uid &&
+                                    srv.status === 'in_progress' && (
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          handleOpenCancelGigModal('hirer', srv, myHireReq)
+                                        }
+                                        className="w-full py-1.5 px-3 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
+                                      >
+                                        <X className="w-3.5 h-3.5" />
+                                        <span>Cancel Gig</span>
+                                      </button>
                                     )}
-                                    <span>
-                                      {myHireReq?.status === 'declined' || myHireReq?.status === 'completed'
-                                        ? 'Hire Again'
-                                        : 'Hire Service'}
-                                    </span>
-                                  </button>
-                                  <button
-                                    type="button"
-                                    title="Start navigation from seeker post to owner destination"
-                                    onClick={() => handleStartSeekerPostNavigation(srv)}
-                                    className="px-3 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold flex items-center justify-center gap-1 cursor-pointer transition-colors shrink-0"
-                                  >
-                                    <Navigation className="w-3.5 h-3.5" />
-                                    <span>Navigate</span>
-                                  </button>
-                                  <button
-                                    type="button"
-                                    title="Schedule date & note"
-                                    onClick={() => {
-                                      triggerClickSound();
-                                      handleOpenHireModal(srv);
-                                    }}
-                                    className="px-3 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 border border-slate-200 text-slate-700 text-xs font-medium flex items-center justify-center cursor-pointer transition-colors"
-                                  >
-                                    <Calendar className="w-3.5 h-3.5" />
-                                  </button>
+                                </div>
+                              ) : (
+                                <div className="space-y-1.5">
+                                  {myHireReq?.status === 'cancelled' && myHireReq.cancelReason && (
+                                    <p className="text-[11px] text-rose-700 bg-rose-50 border border-rose-200 rounded-xl px-2.5 py-1.5 truncate">
+                                      Cancelled by {myHireReq.cancelledByName || 'user'}: &ldquo;{myHireReq.cancelReason}&rdquo;
+                                    </p>
+                                  )}
+                                  <div className="flex gap-2">
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        triggerClickSound();
+                                        handleOpenHireModal(srv, true);
+                                      }}
+                                      className="flex-1 py-2.5 rounded-xl bg-cyan-600 hover:bg-cyan-700 text-white text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+                                    >
+                                      <Check className="w-3.5 h-3.5" />
+                                      <span>
+                                        {myHireReq?.status === 'declined' ||
+                                        myHireReq?.status === 'completed' ||
+                                        myHireReq?.status === 'cancelled'
+                                          ? 'Hire Again'
+                                          : 'Hire Service'}
+                                      </span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      title="Start navigation from seeker post to owner destination"
+                                      onClick={() => handleStartSeekerPostNavigation(srv)}
+                                      className="px-3 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold flex items-center justify-center gap-1 cursor-pointer transition-colors shrink-0"
+                                    >
+                                      <Navigation className="w-3.5 h-3.5" />
+                                      <span>Navigate</span>
+                                    </button>
+                                  </div>
                                 </div>
                               )}
                             </div>
@@ -12665,7 +17183,7 @@ export default function App() {
                 {seekersTab === 'seekers' && (
                   <div className="space-y-4">
                     {seekersGroupedByProvinceLocation.length === 0 ? (
-                      <div className="p-8 rounded-3xl bg-white/95 backdrop-blur-md border border-slate-200 text-slate-900 text-center space-y-3 shadow-md">
+                      <div className="p-8 rounded-3xl bg-white border border-slate-200 text-slate-900 text-center space-y-3 shadow-md">
                         <div className="w-12 h-12 rounded-full bg-slate-100 flex items-center justify-center mx-auto">
                           <UserSearch className="w-6 h-6 text-slate-500" />
                         </div>
@@ -12683,7 +17201,7 @@ export default function App() {
                     ) : (
                       seekersGroupedByProvinceLocation.map((group) => (
                         <div key={`${group.province}-${group.location}`} className="space-y-2">
-                          <div className="flex items-center justify-between px-3.5 py-2 rounded-xl bg-white/95 border border-slate-200 shadow-sm">
+                          <div className="flex items-center justify-between px-3.5 py-2 rounded-xl bg-white border border-slate-200 shadow-sm">
                             <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-800">
                               <MapPin className="w-3.5 h-3.5 text-cyan-600 shrink-0" />
                               <span>
@@ -12724,7 +17242,7 @@ export default function App() {
                                       });
                                     }
                                   }}
-                                  className="p-4 rounded-2xl bg-white/95 hover:bg-white backdrop-blur-md border border-slate-200 text-slate-900 flex items-center gap-3.5 shadow-lg text-left cursor-pointer transition-colors"
+                                  className="p-4 rounded-2xl bg-white hover:bg-slate-50 border border-slate-200 text-slate-900 flex items-center gap-3.5 shadow-lg text-left cursor-pointer transition-colors"
                                 >
                                   {hasPhoto ? (
                                     <img
@@ -12768,13 +17286,13 @@ export default function App() {
                 {seekersTab === 'requests' && (
                   <div className="space-y-4">
                     <div className="space-y-2.5">
-                      <div className="px-3.5 py-2 rounded-xl bg-white/95 border border-slate-200 shadow-sm">
+                      <div className="px-3.5 py-2 rounded-xl bg-white border border-slate-200 shadow-sm">
                         <p className="text-xs font-semibold uppercase tracking-wider text-amber-700">
                           Incoming Hire Requests ({activeIncomingHireRequests.length})
                         </p>
                       </div>
                       {activeIncomingHireRequests.length === 0 ? (
-                        <div className="p-6 rounded-2xl bg-white/95 border border-slate-200 text-center space-y-1.5 shadow-sm">
+                        <div className="p-6 rounded-2xl bg-white border border-slate-200 text-center space-y-1.5 shadow-sm">
                           <Inbox className="w-6 h-6 text-slate-400 mx-auto" />
                           <p className="text-xs font-medium text-slate-800">No incoming hire requests</p>
                           <p className="text-[11px] text-slate-500">
@@ -12788,7 +17306,7 @@ export default function App() {
                             return (
                               <div
                                 key={req.id}
-                                className="p-4 rounded-2xl bg-white/95 backdrop-blur-md border border-amber-200 text-slate-900 space-y-3 shadow-lg"
+                                className="p-4 rounded-2xl bg-white border border-amber-200 text-slate-900 space-y-3 shadow-lg"
                               >
                                 <div className="flex items-center gap-3">
                                   {hasPhoto ? (
@@ -12814,13 +17332,62 @@ export default function App() {
                                       {req.hireDate} at {req.hireTime}
                                     </p>
                                   </div>
+                                  <button
+                                    type="button"
+                                    title={`Chat with ${req.hirerName}`}
+                                    aria-label={`Chat with ${req.hirerName}`}
+                                    onClick={() => openServiceChat(req.id)}
+                                    className="px-2.5 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold flex items-center gap-1 shrink-0 cursor-pointer shadow-sm transition-colors"
+                                  >
+                                    <MessageCircle className="w-4 h-4" />
+                                    <span>Chat</span>
+                                  </button>
                                 </div>
+
+                                {req.hirerLocationName && (
+                                  <p className="text-xs text-cyan-700 bg-cyan-50 border border-cyan-200 rounded-xl px-3 py-1.5 flex items-center gap-1.5">
+                                    <MapPin className="w-3.5 h-3.5 shrink-0" />
+                                    <span className="truncate">Gig Location: {req.hirerLocationName}</span>
+                                  </p>
+                                )}
 
                                 {req.note && (
                                   <p className="text-xs text-slate-700 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2">
                                     &ldquo;{req.note}&rdquo;
                                   </p>
                                 )}
+
+                                {(() => {
+                                  const waNum = normalizePhoneForWhatsApp(req.hirerPhone);
+                                  const telNum = normalizePhoneForTel(req.hirerPhone);
+                                  if (!waNum && !telNum) return null;
+                                  return (
+                                    <div className="flex gap-2">
+                                      {waNum && (
+                                        <a
+                                          href={`https://wa.me/${waNum}`}
+                                          target="_blank"
+                                          rel="noopener noreferrer"
+                                          onClick={() => triggerClickSound()}
+                                          className="flex-1 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors"
+                                        >
+                                          <MessageCircle className="w-3.5 h-3.5" />
+                                          <span>WhatsApp</span>
+                                        </a>
+                                      )}
+                                      {telNum && (
+                                        <a
+                                          href={`tel:${telNum}`}
+                                          onClick={() => triggerClickSound()}
+                                          className="flex-1 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors"
+                                        >
+                                          <Phone className="w-3.5 h-3.5" />
+                                          <span>Call Client</span>
+                                        </a>
+                                      )}
+                                    </div>
+                                  );
+                                })()}
 
                                 {req.status === 'pending' ? (
                                   <div className="flex gap-2">
@@ -12853,45 +17420,61 @@ export default function App() {
                                     </button>
                                   </div>
                                 ) : (
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      triggerClickSound();
-                                      const targetSrv = allServicesById.get(req.serviceId);
-                                      setShowSeekersFullScreen(false);
-                                      setSelectedServiceId(null);
-                                      lastFittedNavServiceIdRef.current = null;
-                                      setNavRecenterTick((n) => n + 1);
-                                      const destLat = req.hirerLat ?? targetSrv?.lat;
-                                      const destLng = req.hirerLng ?? targetSrv?.lng;
-                                      const originLat = targetSrv?.lat;
-                                      const originLng = targetSrv?.lng;
-                                      if (
-                                        mapInstanceRef.current &&
-                                        typeof destLat === 'number' &&
-                                        typeof destLng === 'number'
-                                      ) {
-                                        if (typeof originLat === 'number' && typeof originLng === 'number') {
-                                          const bounds = L.latLngBounds([
-                                            [originLat, originLng],
-                                            [destLat, destLng],
-                                          ]);
-                                          mapInstanceRef.current.fitBounds(bounds, {
-                                            padding: [95, 70],
-                                            maxZoom: 16,
-                                          });
-                                        } else {
-                                          mapInstanceRef.current.setView([destLat, destLng], 15, {
-                                            animate: true,
-                                          });
+                                  <div className="flex gap-2">
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        triggerClickSound();
+                                        const targetSrv = allServicesById.get(req.serviceId);
+                                        setShowSeekersFullScreen(false);
+                                        setSelectedServiceId(null);
+                                        lastFittedNavServiceIdRef.current = null;
+                                        setNavRecenterTick((n) => n + 1);
+                                        const destLat = req.hirerLat ?? targetSrv?.lat;
+                                        const destLng = req.hirerLng ?? targetSrv?.lng;
+                                        const originLat = targetSrv?.lat;
+                                        const originLng = targetSrv?.lng;
+                                        if (
+                                          mapInstanceRef.current &&
+                                          typeof destLat === 'number' &&
+                                          typeof destLng === 'number'
+                                        ) {
+                                          if (typeof originLat === 'number' && typeof originLng === 'number') {
+                                            const bounds = L.latLngBounds([
+                                              [originLat, originLng],
+                                              [destLat, destLng],
+                                            ]);
+                                            mapInstanceRef.current.fitBounds(bounds, {
+                                              padding: [95, 70],
+                                              maxZoom: 16,
+                                            });
+                                          } else {
+                                            mapInstanceRef.current.setView([destLat, destLng], 15, {
+                                              animate: true,
+                                            });
+                                          }
                                         }
+                                      }}
+                                      className="flex-1 py-2 rounded-xl bg-cyan-600 hover:bg-cyan-700 text-white text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
+                                    >
+                                      <Navigation className="w-3.5 h-3.5" />
+                                      <span>Navigate</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        handleOpenCancelGigModal(
+                                          'seeker',
+                                          allServicesById.get(req.serviceId) ?? null,
+                                          req
+                                        )
                                       }
-                                    }}
-                                    className="w-full py-2 rounded-xl bg-cyan-600 hover:bg-cyan-700 text-white text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
-                                  >
-                                    <Navigation className="w-3.5 h-3.5" />
-                                    <span>Navigate to Owner Destination</span>
-                                  </button>
+                                      className="px-3 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-xs font-semibold flex items-center justify-center gap-1 cursor-pointer shrink-0"
+                                    >
+                                      <X className="w-3.5 h-3.5" />
+                                      <span>Cancel Gig</span>
+                                    </button>
+                                  </div>
                                 )}
                               </div>
                             );
@@ -12900,14 +17483,47 @@ export default function App() {
                       )}
                     </div>
 
+                    {cancelledIncomingHireRequests.length > 0 && (
+                      <div className="space-y-2.5">
+                        <div className="px-3.5 py-2 rounded-xl bg-white border border-rose-200 shadow-sm">
+                          <p className="text-xs font-semibold uppercase tracking-wider text-rose-700">
+                            Cancelled Gigs ({cancelledIncomingHireRequests.length})
+                          </p>
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                          {cancelledIncomingHireRequests.map((req) => (
+                            <div
+                              key={`in-cancel-${req.id}`}
+                              className="p-3.5 rounded-2xl bg-white border border-rose-200 text-slate-900 space-y-1.5 shadow-sm"
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <p className="text-sm font-semibold text-slate-900 truncate">
+                                  {req.serviceTitle}
+                                </p>
+                                <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-rose-600 text-white shrink-0">
+                                  Cancelled
+                                </span>
+                              </div>
+                              <p className="text-xs text-slate-600 truncate">
+                                Client: {req.hirerName} • {req.rate}
+                              </p>
+                              <p className="text-xs text-rose-800 bg-rose-50 border border-rose-200 rounded-xl px-2.5 py-1.5">
+                                Cancelled by {req.cancelledByName || 'User'}: &ldquo;{req.cancelReason || 'No reason provided'}&rdquo;
+                              </p>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
                     <div className="space-y-2.5">
-                      <div className="px-3.5 py-2 rounded-xl bg-white/95 border border-slate-200 shadow-sm">
+                      <div className="px-3.5 py-2 rounded-xl bg-white border border-slate-200 shadow-sm">
                         <p className="text-xs font-semibold uppercase tracking-wider text-cyan-700">
                           My Outgoing Hire Requests ({myServiceHireRequests.length})
                         </p>
                       </div>
                       {myServiceHireRequests.length === 0 ? (
-                        <div className="p-5 rounded-2xl bg-white/95 border border-slate-200 text-center text-xs text-slate-500 shadow-sm">
+                        <div className="p-5 rounded-2xl bg-white border border-slate-200 text-center text-xs text-slate-500 shadow-sm">
                           You haven&apos;t sent any hire requests yet.
                         </div>
                       ) : (
@@ -12915,7 +17531,7 @@ export default function App() {
                           {myServiceHireRequests.map((req) => (
                             <div
                               key={`out-${req.id}`}
-                              className="p-3.5 rounded-2xl bg-white/95 border border-slate-200 text-slate-900 space-y-2 shadow-sm"
+                              className="p-3.5 rounded-2xl bg-white border border-slate-200 text-slate-900 space-y-2 shadow-sm"
                             >
                               <div className="flex items-center justify-between gap-2">
                                 <p className="text-sm font-semibold text-slate-900 truncate">
@@ -12927,6 +17543,8 @@ export default function App() {
                                       ? 'bg-emerald-600'
                                       : req.status === 'completed'
                                       ? 'bg-blue-600'
+                                      : req.status === 'cancelled'
+                                      ? 'bg-rose-600'
                                       : req.status === 'declined'
                                       ? 'bg-slate-500'
                                       : 'bg-amber-500'
@@ -12941,6 +17559,37 @@ export default function App() {
                               <p className="text-[11px] text-slate-500">
                                 {req.hireDate} at {req.hireTime}
                               </p>
+                              {req.status === 'cancelled' && req.cancelReason && (
+                                <p className="text-xs text-rose-800 bg-rose-50 border border-rose-200 rounded-xl px-2.5 py-1.5">
+                                  Cancelled by {req.cancelledByName || 'Seeker'}: &ldquo;{req.cancelReason}&rdquo;
+                                </p>
+                              )}
+                              {(req.status === 'pending' || req.status === 'accepted') && (
+                                <div className="flex gap-2">
+                                  <button
+                                    type="button"
+                                    onClick={() => openServiceChat(req.id)}
+                                    className="px-3 py-1.5 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold flex items-center justify-center gap-1 cursor-pointer"
+                                  >
+                                    <MessageCircle className="w-3.5 h-3.5" />
+                                    <span>Chat</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      handleOpenCancelGigModal(
+                                        'hirer',
+                                        allServicesById.get(req.serviceId) ?? null,
+                                        req
+                                      )
+                                    }
+                                    className="flex-1 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-xs font-semibold flex items-center justify-center gap-1 cursor-pointer"
+                                  >
+                                    <X className="w-3.5 h-3.5" />
+                                    <span>{req.status === 'accepted' ? 'Cancel Gig' : 'Cancel Request'}</span>
+                                  </button>
+                                </div>
+                              )}
                             </div>
                           ))}
                         </div>
@@ -12953,7 +17602,7 @@ export default function App() {
                 {seekersTab === 'my_services' && (
                   <div className="space-y-3">
                     {myServices.length === 0 ? (
-                      <div className="p-8 rounded-3xl bg-white/95 backdrop-blur-md border border-slate-200 text-slate-900 text-center space-y-3 shadow-md">
+                      <div className="p-8 rounded-3xl bg-white border border-slate-200 text-slate-900 text-center space-y-3 shadow-md">
                         <div className="w-12 h-12 rounded-full bg-cyan-50 border border-cyan-200 flex items-center justify-center mx-auto">
                           <Wrench className="w-6 h-6 text-cyan-700" />
                         </div>
@@ -12978,7 +17627,7 @@ export default function App() {
                         {myServices.map((srv) => (
                           <div
                             key={`my-${srv.id}`}
-                            className="p-4 rounded-2xl bg-white/95 backdrop-blur-md border border-slate-200 text-slate-900 space-y-2.5 shadow-lg"
+                            className="p-4 rounded-2xl bg-white border border-slate-200 text-slate-900 space-y-2.5 shadow-lg"
                           >
                             <div className="flex items-start justify-between gap-2">
                               <div className="min-w-0">
@@ -13025,35 +17674,46 @@ export default function App() {
                                 className="w-full px-3 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-slate-900 placeholder-slate-400 text-xs focus:outline-none focus:ring-2 focus:ring-cyan-500/30"
                               />
                               <div className="flex gap-2 pt-0.5">
-                                {srv.status !== 'in_progress' && (
+                                {srv.status !== 'in_progress' ? (
+                                  <>
+                                    <button
+                                      type="button"
+                                      disabled={processingServiceId === srv.id}
+                                      onClick={() => {
+                                        triggerClickSound();
+                                        void handleToggleServiceStatus(srv);
+                                      }}
+                                      className="flex-1 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 disabled:opacity-50 text-slate-800 border border-slate-200 text-xs font-medium cursor-pointer transition-colors"
+                                    >
+                                      {srv.status === 'available'
+                                        ? 'Pause'
+                                        : srv.status === 'completed'
+                                        ? 'Make Available'
+                                        : 'Resume'}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={processingServiceId === srv.id}
+                                      onClick={() => {
+                                        triggerClickSound();
+                                        void handleDeleteService(srv.id);
+                                      }}
+                                      className="flex-1 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 disabled:opacity-50 text-rose-700 text-xs font-medium flex items-center justify-center gap-1 cursor-pointer transition-colors"
+                                    >
+                                      <Trash2 className="w-3.5 h-3.5" />
+                                      <span>Remove Post</span>
+                                    </button>
+                                  </>
+                                ) : (
                                   <button
                                     type="button"
-                                    disabled={processingServiceId === srv.id}
-                                    onClick={() => {
-                                      triggerClickSound();
-                                      void handleToggleServiceStatus(srv);
-                                    }}
-                                    className="flex-1 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 disabled:opacity-50 text-slate-800 border border-slate-200 text-xs font-medium cursor-pointer transition-colors"
+                                    onClick={() => handleOpenCancelGigModal('seeker', srv, null)}
+                                    className="w-full py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
                                   >
-                                    {srv.status === 'available'
-                                      ? 'Pause'
-                                      : srv.status === 'completed'
-                                      ? 'Make Available'
-                                      : 'Resume'}
+                                    <X className="w-3.5 h-3.5" />
+                                    <span>Cancel Active Gig</span>
                                   </button>
                                 )}
-                                <button
-                                  type="button"
-                                  disabled={processingServiceId === srv.id}
-                                  onClick={() => {
-                                    triggerClickSound();
-                                    void handleDeleteService(srv.id);
-                                  }}
-                                  className="flex-1 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 disabled:opacity-50 text-rose-700 text-xs font-medium flex items-center justify-center gap-1 cursor-pointer transition-colors"
-                                >
-                                  <Trash2 className="w-3.5 h-3.5" />
-                                  <span>Remove Post</span>
-                                </button>
                               </div>
                             </div>
                           </div>
@@ -13068,7 +17728,7 @@ export default function App() {
             {/* Bottom Menu Bar for Seekers (White) */}
             <nav
               aria-label="Seekers Navigation"
-              className="w-full border-t border-slate-200 bg-white/95 backdrop-blur-xl px-3 py-2 shrink-0 text-slate-900 shadow-[0_-4px_20px_rgba(0,0,0,0.08)]"
+              className="w-full border-t border-slate-200 bg-white px-3 py-2 shrink-0 text-slate-900 shadow-[0_-4px_20px_rgba(0,0,0,0.08)]"
             >
               <div className="max-w-2xl mx-auto grid grid-cols-4 gap-1.5">
                 {(
@@ -13149,14 +17809,14 @@ export default function App() {
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md rounded-3xl bg-white/20 backdrop-blur-xl border border-white/30 shadow-2xl p-6 text-white space-y-4 max-h-[90vh] overflow-y-auto"
+            className="w-full max-w-md rounded-3xl bg-white border border-slate-200 shadow-2xl p-6 text-slate-900 space-y-4 max-h-[90vh] overflow-y-auto"
           >
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
-                <div className="w-8 h-8 rounded-full bg-amber-400/25 border border-amber-300/45 flex items-center justify-center">
-                  <Briefcase className="w-4 h-4 text-amber-200" />
+                <div className="w-8 h-8 rounded-full bg-amber-50 border border-amber-200 flex items-center justify-center">
+                  <Briefcase className="w-4 h-4 text-amber-600" />
                 </div>
-                <h2 className="text-base font-semibold text-white">Offer Your Service</h2>
+                <h2 className="text-base font-semibold text-slate-900">Offer Your Service</h2>
               </div>
               <button
                 type="button"
@@ -13165,9 +17825,9 @@ export default function App() {
                   triggerClickSound();
                   setShowOfferServiceModal(false);
                 }}
-                className="w-8 h-8 rounded-full bg-white/15 hover:bg-white/25 flex items-center justify-center cursor-pointer"
+                className="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 flex items-center justify-center cursor-pointer transition-colors"
               >
-                <X className="w-4 h-4 text-white" />
+                <X className="w-4 h-4 text-slate-700" />
               </button>
             </div>
 
@@ -13176,7 +17836,7 @@ export default function App() {
             ) : (
               <form onSubmit={handlePublishService} className="space-y-3">
                 <div>
-                  <label className="block text-xs font-medium text-white/80 mb-1">
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
                     Service you offer
                   </label>
                   <input
@@ -13186,12 +17846,12 @@ export default function App() {
                     value={serviceTitle}
                     onChange={(e) => setServiceTitle(e.target.value)}
                     placeholder="e.g. Plumbing, House Cleaning, Delivery..."
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-white/15 border border-white/25 text-white placeholder-white/60 text-sm focus:outline-none focus:ring-2 focus:ring-white/40"
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 focus:bg-white border border-slate-200 text-slate-900 placeholder-slate-400 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/30"
                   />
                 </div>
 
                 <div>
-                  <label className="block text-xs font-medium text-white/80 mb-1">
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
                     Experience &amp; service details
                   </label>
                   <textarea
@@ -13201,12 +17861,12 @@ export default function App() {
                     value={serviceSkills}
                     onChange={(e) => setServiceSkills(e.target.value)}
                     placeholder="Describe your experience, tools, or what's included..."
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-white/15 border border-white/25 text-white placeholder-white/60 text-sm focus:outline-none focus:ring-2 focus:ring-white/40 resize-none"
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 focus:bg-white border border-slate-200 text-slate-900 placeholder-slate-400 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/30 resize-none"
                   />
                 </div>
 
                 <div>
-                  <label className="block text-xs font-medium text-white/80 mb-1">
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
                     Rate / Fee
                   </label>
                   <input
@@ -13216,12 +17876,12 @@ export default function App() {
                     value={serviceRate}
                     onChange={(e) => setServiceRate(e.target.value)}
                     placeholder={`e.g. ${formatCurrencySample(150, userCurrency, userCountryCode)} / hr`}
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-white/15 border border-white/25 text-white placeholder-white/60 text-sm focus:outline-none focus:ring-2 focus:ring-white/40"
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 focus:bg-white border border-slate-200 text-slate-900 placeholder-slate-400 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/30"
                   />
                 </div>
 
                 <div>
-                  <label className="block text-xs font-medium text-white/80 mb-1">
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
                     Service area
                   </label>
                   <input
@@ -13232,10 +17892,10 @@ export default function App() {
                       setServiceCoords(null);
                     }}
                     placeholder="Search city or neighborhood..."
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-white/15 border border-white/25 text-white placeholder-white/60 text-sm focus:outline-none focus:ring-2 focus:ring-white/40"
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 focus:bg-white border border-slate-200 text-slate-900 placeholder-slate-400 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/30"
                   />
                   {serviceLocationResults.length > 0 && (
-                    <div className="mt-1.5 rounded-xl bg-slate-900/95 border border-white/20 overflow-hidden max-h-32 overflow-y-auto">
+                    <div className="mt-1.5 rounded-xl bg-white border border-slate-200 shadow-md overflow-hidden max-h-32 overflow-y-auto">
                       {serviceLocationResults.map((res) => (
                         <button
                           key={res.place_id}
@@ -13249,9 +17909,9 @@ export default function App() {
                             setServiceLocationQuery(res.display_name);
                             setServiceLocationResults([]);
                           }}
-                          className="w-full text-left px-3 py-2 text-xs text-white/90 hover:bg-white/15 border-b border-white/10 last:border-none flex items-start gap-2 cursor-pointer"
+                          className="w-full text-left px-3 py-2 text-xs text-slate-800 hover:bg-slate-50 border-b border-slate-100 last:border-none flex items-start gap-2 cursor-pointer"
                         >
-                          <MapPin className="w-3.5 h-3.5 text-amber-300 shrink-0 mt-0.5" />
+                          <MapPin className="w-3.5 h-3.5 text-amber-600 shrink-0 mt-0.5" />
                           <span className="line-clamp-2">{res.display_name}</span>
                         </button>
                       ))}
@@ -13262,9 +17922,9 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => void useMyLocationForForm('service')}
-                      className="flex-1 py-1.5 px-2.5 rounded-xl bg-white/15 hover:bg-white/25 border border-white/20 text-xs font-medium flex items-center justify-center gap-1.5 cursor-pointer"
+                      className="flex-1 py-1.5 px-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 border border-slate-200 text-slate-800 text-xs font-medium flex items-center justify-center gap-1.5 cursor-pointer"
                     >
-                      <LocateFixed className="w-3.5 h-3.5" />
+                      <LocateFixed className="w-3.5 h-3.5 text-blue-600" />
                       <span>My Location</span>
                     </button>
                     <button
@@ -13274,14 +17934,14 @@ export default function App() {
                         setShowOfferServiceModal(false);
                         setShowSeekersFullScreen(false);
                       }}
-                      className="flex-1 py-1.5 px-2.5 rounded-xl bg-white/15 hover:bg-white/25 border border-white/20 text-xs font-medium flex items-center justify-center gap-1.5 cursor-pointer"
+                      className="flex-1 py-1.5 px-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 border border-slate-200 text-slate-800 text-xs font-medium flex items-center justify-center gap-1.5 cursor-pointer"
                     >
-                      <Crosshair className="w-3.5 h-3.5" />
+                      <Crosshair className="w-3.5 h-3.5 text-cyan-600" />
                       <span>Pick on Map</span>
                     </button>
                   </div>
                   {serviceCoords && (
-                    <p className="mt-1 text-[11px] text-emerald-200 flex items-center gap-1">
+                    <p className="mt-1 text-[11px] text-emerald-700 font-medium flex items-center gap-1">
                       <Check className="w-3 h-3" />
                       <span>
                         Selected: {serviceCoords.lat.toFixed(4)}°, {serviceCoords.lng.toFixed(4)}°
@@ -13290,7 +17950,7 @@ export default function App() {
                   )}
                 </div>
 
-                {serviceFormError && <p className="text-xs text-rose-200">{serviceFormError}</p>}
+                {serviceFormError && <p className="text-xs text-rose-600">{serviceFormError}</p>}
 
                 <button
                   type="submit"
@@ -13310,22 +17970,22 @@ export default function App() {
         </div>
       )}
 
-      {/* Hire Service Modal */}
-      {hireTargetService && (
+      {/* Hire Service Modal (with Gig Destination Location Picker) */}
+      {hireTargetService && pickingFor !== 'hire' && (
         <div
           onClick={() => setHireTargetService(null)}
-          className="fixed inset-0 z-[1270] bg-slate-950/55 backdrop-blur-md flex items-center justify-center p-4"
+          className="fixed inset-0 z-[1270] bg-slate-950/55 backdrop-blur-md flex items-center justify-center p-4 overflow-y-auto"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-sm rounded-3xl bg-white/20 backdrop-blur-xl border border-white/30 shadow-2xl p-6 text-white space-y-4"
+            className="w-full max-w-sm rounded-3xl bg-white border border-slate-200 shadow-2xl p-6 text-slate-900 space-y-4 max-h-[92vh] overflow-y-auto"
           >
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
-                <div className="w-8 h-8 rounded-full bg-blue-500/30 border border-blue-300/45 flex items-center justify-center">
-                  <Briefcase className="w-4 h-4 text-blue-200" />
+                <div className="w-8 h-8 rounded-full bg-blue-50 border border-blue-200 flex items-center justify-center">
+                  <Briefcase className="w-4 h-4 text-blue-600" />
                 </div>
-                <h2 className="text-base font-semibold text-white">Hire Service</h2>
+                <h2 className="text-base font-semibold text-slate-900">Hire Service</h2>
               </div>
               <button
                 type="button"
@@ -13334,63 +17994,152 @@ export default function App() {
                   triggerClickSound();
                   setHireTargetService(null);
                 }}
-                className="w-8 h-8 rounded-full bg-white/15 hover:bg-white/25 flex items-center justify-center cursor-pointer"
+                className="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 flex items-center justify-center cursor-pointer transition-colors"
               >
-                <X className="w-4 h-4 text-white" />
+                <X className="w-4 h-4 text-slate-700" />
               </button>
             </div>
 
-            <div className="p-3 rounded-2xl bg-white/10 border border-white/20 space-y-1">
-              <p className="text-sm font-semibold text-white">{hireTargetService.title}</p>
-              <p className="text-xs text-emerald-300 font-medium">
+            <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200 space-y-1">
+              <p className="text-sm font-semibold text-slate-900">{hireTargetService.title}</p>
+              <p className="text-xs text-emerald-700 font-medium">
                 {hireTargetService.providerName} • {hireTargetService.rate}
               </p>
             </div>
 
             <form onSubmit={handleSubmitHireRequest} className="space-y-3">
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  Gig Location (Where seeker navigates to)
+                </label>
+                <input
+                  type="text"
+                  value={hireLocationQuery}
+                  onChange={(e) => {
+                    setHireLocationQuery(e.target.value);
+                    setHireCoords(null);
+                  }}
+                  placeholder="Search street, address, or place..."
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 focus:bg-white border border-slate-200 text-slate-900 placeholder-slate-400 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/30"
+                />
+                {hireLocationResults.length > 0 && (
+                  <div className="mt-1.5 rounded-xl bg-white border border-slate-200 shadow-md overflow-hidden max-h-32 overflow-y-auto">
+                    {hireLocationResults.map((res) => (
+                      <button
+                        key={res.place_id}
+                        type="button"
+                        onClick={() => {
+                          setHireCoords({
+                            lat: parseFloat(res.lat),
+                            lng: parseFloat(res.lon),
+                            name: res.display_name.slice(0, 200),
+                          });
+                          setHireLocationQuery(res.display_name);
+                          setHireLocationResults([]);
+                        }}
+                        className="w-full text-left px-3 py-2 text-xs text-slate-800 hover:bg-slate-50 border-b border-slate-100 last:border-none flex items-start gap-2 cursor-pointer"
+                      >
+                        <MapPin className="w-3.5 h-3.5 text-cyan-600 shrink-0 mt-0.5" />
+                        <span className="line-clamp-2">{res.display_name}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                <div className="flex gap-2 mt-2">
+                  <button
+                    type="button"
+                    onClick={() => void useMyLocationForForm('hire')}
+                    className="flex-1 py-1.5 px-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 border border-slate-200 text-slate-800 text-xs font-medium flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <LocateFixed className="w-3.5 h-3.5 text-blue-600" />
+                    <span>My Location</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      triggerClickSound();
+                      if (hireOpenedFromSeekers) {
+                        setShowSeekersFullScreen(false);
+                      }
+                      setSelectedServiceId(null);
+                      setPickingFor('hire');
+                    }}
+                    className="flex-1 py-1.5 px-2.5 rounded-xl bg-cyan-50 hover:bg-cyan-100 border border-cyan-200 text-cyan-800 text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <Crosshair className="w-3.5 h-3.5 text-cyan-700" />
+                    <span>Pick on Map</span>
+                  </button>
+                </div>
+
+                {hireCoords && (
+                  <p className="mt-1.5 text-[11px] text-emerald-700 font-medium flex items-center gap-1">
+                    <Check className="w-3 h-3 shrink-0" />
+                    <span className="truncate">
+                      Destination: {hireCoords.name} ({hireCoords.lat.toFixed(4)}°,{' '}
+                      {hireCoords.lng.toFixed(4)}°)
+                    </span>
+                  </p>
+                )}
+              </div>
+
               <div className="grid grid-cols-2 gap-2.5">
                 <div>
-                  <label className="block text-xs font-medium text-white/80 mb-1">Date</label>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">Date</label>
                   <input
                     type="date"
                     required
                     value={hireDate}
                     onChange={(e) => setHireDate(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl bg-white/15 border border-white/25 text-white text-sm focus:outline-none focus:ring-2 focus:ring-white/40"
+                    className="w-full px-3 py-2 rounded-xl bg-slate-50 focus:bg-white border border-slate-200 text-slate-900 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/30"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-white/80 mb-1">Time</label>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">Time</label>
                   <input
                     type="time"
                     required
                     value={hireTime}
                     onChange={(e) => setHireTime(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl bg-white/15 border border-white/25 text-white text-sm focus:outline-none focus:ring-2 focus:ring-white/40"
+                    className="w-full px-3 py-2 rounded-xl bg-slate-50 focus:bg-white border border-slate-200 text-slate-900 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/30"
                   />
                 </div>
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-white/80 mb-1">
-                  Job details / Note (optional)
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  Phone / WhatsApp Number (for seeker to call or WhatsApp you)
                 </label>
-                <textarea
-                  rows={3}
-                  maxLength={300}
-                  value={hireNote}
-                  onChange={(e) => setHireNote(e.target.value)}
-                  placeholder="Describe what you need done or address details..."
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-white/15 border border-white/25 text-white placeholder-white/60 text-sm focus:outline-none focus:ring-2 focus:ring-white/40 resize-none"
+                <input
+                  type="tel"
+                  maxLength={30}
+                  value={hirePhone}
+                  onChange={(e) => setHirePhone(sanitizePhoneInput(e.target.value))}
+                  placeholder="e.g. +1 555 123 4567"
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 focus:bg-white border border-slate-200 text-slate-900 placeholder-slate-400 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/30"
                 />
               </div>
 
-              {hireFormError && <p className="text-xs text-rose-200">{hireFormError}</p>}
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  Job details / Note (optional)
+                </label>
+                <textarea
+                  rows={2}
+                  maxLength={300}
+                  value={hireNote}
+                  onChange={(e) => setHireNote(e.target.value)}
+                  placeholder="Describe what you need done or gate/unit instructions..."
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 focus:bg-white border border-slate-200 text-slate-900 placeholder-slate-400 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/30 resize-none"
+                />
+              </div>
+
+              {hireFormError && <p className="text-xs text-rose-600">{hireFormError}</p>}
 
               <button
                 type="submit"
                 disabled={isSubmittingHire}
-                className="w-full py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-600 disabled:opacity-60 text-white font-semibold text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white font-semibold text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer"
               >
                 {isSubmittingHire ? (
                   <Loader2 className="w-4 h-4 animate-spin" />
@@ -13414,9 +18163,9 @@ export default function App() {
           : myNetworkReferrals;
 
         return (
-          <div className="fixed inset-0 z-[1250] bg-slate-950/35 backdrop-blur-sm text-white flex flex-col">
+          <div className="fixed inset-0 z-[1270] bg-[#F0F2F5] text-slate-900 flex flex-col">
             {/* Search Bar at the Very Top */}
-            <div className="w-full px-4 pt-4 pb-3 border-b border-slate-200 bg-white/95 backdrop-blur-xl text-slate-900 shadow-sm">
+            <div className="w-full px-4 pt-4 pb-3 border-b border-slate-200 bg-white text-slate-900 shadow-sm">
               <div className="max-w-2xl mx-auto flex items-center gap-2.5">
                 <button
                   type="button"
@@ -13468,7 +18217,7 @@ export default function App() {
             {/* Referrals Content */}
             <div className="flex-1 overflow-y-auto px-4 py-5">
               <div className="max-w-2xl mx-auto space-y-4">
-                <div className="p-3.5 rounded-2xl bg-white/95 backdrop-blur-md border border-slate-200 text-slate-900 shadow-sm flex items-center justify-between gap-2">
+                <div className="p-3.5 rounded-2xl bg-white border border-slate-200 text-slate-900 shadow-sm flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2.5">
                     <div className="w-9 h-9 rounded-full bg-blue-50 border border-blue-200 flex items-center justify-center">
                       <Users className="w-4 h-4 text-blue-600" />
@@ -13502,7 +18251,7 @@ export default function App() {
                     )}
                   </div>
                 ) : filteredReferrals.length === 0 ? (
-                  <div className="p-8 rounded-3xl bg-white/95 backdrop-blur-md border border-slate-200 text-slate-900 text-center space-y-3 shadow-md">
+                  <div className="p-8 rounded-3xl bg-white border border-slate-200 text-slate-900 text-center space-y-3 shadow-md">
                     <div className="w-12 h-12 rounded-full bg-slate-100 flex items-center justify-center mx-auto">
                       <Users className="w-6 h-6 text-slate-500" />
                     </div>
@@ -13525,7 +18274,7 @@ export default function App() {
                       return (
                         <div
                           key={ref.id}
-                          className="p-4 rounded-2xl bg-white/95 backdrop-blur-md border border-slate-200 text-slate-900 flex items-center gap-3.5 shadow-lg"
+                          className="p-4 rounded-2xl bg-white border border-slate-200 text-slate-900 flex items-center gap-3.5 shadow-lg"
                         >
                           {hasPhoto ? (
                             <img
@@ -13563,7 +18312,7 @@ export default function App() {
         );
       })()}
 
-      {/* Full-Screen Contacts-First Buy Applicants & Owner-Applicant Chat */}
+      {/* Full-Screen Contacts-First Directory & Real-Time Chat (Listings & Seekers) */}
       {showBuyApplicantsFullScreen && (() => {
         const closeBuyApplicantsFullScreen = () => {
           triggerClickSound();
@@ -13572,12 +18321,17 @@ export default function App() {
           });
           setShowBuyApplicantsFullScreen(false);
           setBuyChatError(null);
+          setShowChatScreenMenu(false);
           setIsDeleteMode(false);
           setSelectedContactIds(new Set());
         };
 
         const activeReq = activeBuyChatRequest;
+        const activeSrvReq = activeReq ? null : activeServiceChatRequest;
+        const hasActiveChat = Boolean(activeReq || activeSrvReq);
         const nowMs = Date.now() + typingTick * 0;
+
+        // Buy-request active conversation metadata
         const isActiveSeller = Boolean(currentUser && activeReq && currentUser.uid === activeReq.sellerId);
         const partnerName = activeReq
           ? isActiveSeller
@@ -13598,24 +18352,47 @@ export default function App() {
             null
           : null;
 
-        const searchNorm = contactSearchQuery.trim().toLowerCase();
-        const filteredContacts = allBuyChatRequests.filter((req) => {
-          if (!searchNorm) return true;
-          const userIsSeller = Boolean(currentUser && currentUser.uid === req.sellerId);
-          const contactName = (userIsSeller ? req.buyerName : req.sellerName).toLowerCase();
-          return (
-            contactName.includes(searchNorm) ||
-            req.listingTitle.toLowerCase().includes(searchNorm) ||
-            req.price.toLowerCase().includes(searchNorm)
-          );
-        });
+        // Service-hire active conversation metadata
+        const isActiveSeeker = Boolean(
+          currentUser && activeSrvReq && currentUser.uid === activeSrvReq.providerId
+        );
+        const matchedServiceForActive = activeSrvReq
+          ? allServicesById.get(activeSrvReq.serviceId) ?? null
+          : null;
+        const srvPartnerName = activeSrvReq
+          ? isActiveSeeker
+            ? activeSrvReq.hirerName
+            : activeSrvReq.providerName
+          : '';
+        const srvPartnerPhotoUrl = activeSrvReq
+          ? isActiveSeeker
+            ? activeSrvReq.hirerPhotoUrl ?? ''
+            : matchedServiceForActive?.providerPhotoUrl ?? ''
+          : '';
+        const isActiveSrvPartnerTyping = Boolean(
+          currentUser &&
+            activeSrvReq &&
+            isServicePartnerCurrentlyTyping(activeSrvReq, currentUser.uid, nowMs)
+        );
+        const activeSrvWa = normalizePhoneForWhatsApp(activeSrvReq?.hirerPhone);
+        const activeSrvTel = normalizePhoneForTel(activeSrvReq?.hirerPhone);
+
+        const headerPartnerName = activeReq ? partnerName : srvPartnerName;
+        const headerPartnerTyping = activeReq ? isActivePartnerTyping : isActiveSrvPartnerTyping;
+        const headerSubtitle = activeReq
+          ? `${activeReq.listingTitle} • ${activeReq.price}`
+          : activeSrvReq
+          ? `${activeSrvReq.serviceTitle} • ${activeSrvReq.rate}`
+          : '';
 
         const getContactSummary = (req: ListingBuyRequest) => {
           const userIsSeller = Boolean(currentUser && currentUser.uid === req.sellerId);
           const contactName = userIsSeller ? req.buyerName : req.sellerName;
           const msgs = buyChatMessagesByReqId[req.id] ?? [];
           const latestMsg = msgs.length > 0 ? msgs[msgs.length - 1] : null;
-          const partnerTyping = Boolean(currentUser && isPartnerCurrentlyTyping(req, currentUser.uid, nowMs));
+          const partnerTyping = Boolean(
+            currentUser && isPartnerCurrentlyTyping(req, currentUser.uid, nowMs)
+          );
           const listingMatch =
             liveListingsById.get(req.listingId) ??
             ownerListings.find((l) => l.id === req.listingId) ??
@@ -13639,81 +18416,294 @@ export default function App() {
           };
         };
 
+        const getServiceContactSummary = (req: ServiceHireRequest) => {
+          const userIsSeeker = Boolean(currentUser && currentUser.uid === req.providerId);
+          const contactName = userIsSeeker ? req.hirerName : req.providerName;
+          const msgs = serviceChatMessagesByReqId[req.id] ?? [];
+          const latestMsg = msgs.length > 0 ? msgs[msgs.length - 1] : null;
+          const partnerTyping = Boolean(
+            currentUser && isServicePartnerCurrentlyTyping(req, currentUser.uid, nowMs)
+          );
+          const serviceMatch = allServicesById.get(req.serviceId) ?? null;
+          const avatarUrl = userIsSeeker
+            ? req.hirerPhotoUrl ?? ''
+            : serviceMatch?.providerPhotoUrl ?? '';
+          const hasPhoto = Boolean(avatarUrl && isSafeImageSrc(avatarUrl));
+          return {
+            userIsSeeker,
+            contactName,
+            latestMsg,
+            partnerTyping,
+            hasPhoto,
+            avatarUrl,
+            serviceMatch,
+          };
+        };
+
+        type UnifiedContactItem =
+          | { kind: 'buy'; req: ListingBuyRequest; sortStatusWeight: number; sortTimeMs: number }
+          | { kind: 'service'; req: ServiceHireRequest; sortStatusWeight: number; sortTimeMs: number };
+
+        const statusOrder = (status: string) =>
+          status === 'accepted' ? 0 : status === 'pending' ? 1 : 2;
+
+        const getContactSelectionKey = (item: UnifiedContactItem) =>
+          `${item.kind}:${item.req.id}`;
+
+        const allUnifiedContacts: UnifiedContactItem[] = [
+          ...allServiceChatRequests
+            .filter((req) => !hiddenChatContactIds.has(`service:${req.id}`))
+            .map((req) => {
+              const msgs = serviceChatMessagesByReqId[req.id] ?? [];
+              const latestMs = msgs.length > 0 ? msgs[msgs.length - 1].createdAtMs ?? 0 : 0;
+              return {
+                kind: 'service' as const,
+                req,
+                sortStatusWeight: statusOrder(req.status),
+                sortTimeMs: Math.max(latestMs, req.createdAtMs ?? 0),
+              };
+            }),
+          ...allBuyChatRequests
+            .filter((req) => !hiddenChatContactIds.has(`buy:${req.id}`))
+            .map((req) => {
+              const msgs = buyChatMessagesByReqId[req.id] ?? [];
+              const latestMs = msgs.length > 0 ? msgs[msgs.length - 1].createdAtMs ?? 0 : 0;
+              return {
+                kind: 'buy' as const,
+                req,
+                sortStatusWeight: statusOrder(req.status),
+                sortTimeMs: Math.max(latestMs, req.createdAtMs ?? 0),
+              };
+            }),
+        ].sort((a, b) => {
+          if (a.sortStatusWeight !== b.sortStatusWeight) {
+            return a.sortStatusWeight - b.sortStatusWeight;
+          }
+          return b.sortTimeMs - a.sortTimeMs;
+        });
+
+        const searchNorm = contactSearchQuery.trim().toLowerCase();
+        const filteredUnifiedContacts = allUnifiedContacts.filter((item) => {
+          if (!searchNorm) return true;
+          if (item.kind === 'buy') {
+            const req = item.req;
+            const userIsSeller = Boolean(currentUser && currentUser.uid === req.sellerId);
+            const contactName = (userIsSeller ? req.buyerName : req.sellerName).toLowerCase();
+            return (
+              contactName.includes(searchNorm) ||
+              req.listingTitle.toLowerCase().includes(searchNorm) ||
+              req.price.toLowerCase().includes(searchNorm)
+            );
+          }
+          const req = item.req;
+          const userIsSeeker = Boolean(currentUser && currentUser.uid === req.providerId);
+          const contactName = (userIsSeeker ? req.hirerName : req.providerName).toLowerCase();
+          return (
+            contactName.includes(searchNorm) ||
+            req.serviceTitle.toLowerCase().includes(searchNorm) ||
+            req.rate.toLowerCase().includes(searchNorm) ||
+            (req.hirerLocationName ?? '').toLowerCase().includes(searchNorm)
+          );
+        });
+
+        const filteredSelectableKeys = filteredUnifiedContacts.map(getContactSelectionKey);
+        const allFilteredSelected =
+          filteredSelectableKeys.length > 0 &&
+          filteredSelectableKeys.every((key) => selectedContactIds.has(key));
+
+        const toggleContactSelection = (key: string) => {
+          triggerClickSound();
+          setSelectedContactIds((prev) => {
+            const next = new Set(prev);
+            if (next.has(key)) next.delete(key);
+            else next.add(key);
+            return next;
+          });
+        };
+
+        const totalPendingChats =
+          pendingIncomingBuyRequests.length + pendingIncomingHireRequests.length;
+
+        const clearActiveChat = () => {
+          triggerClickSound();
+          setActiveBuyChatRequestId(null);
+          setActiveServiceChatRequestId(null);
+          setBuyChatError(null);
+          setShowEmojiPicker(false);
+          setShowChatScreenMenu(false);
+        };
+
+        const chatMenuWa = activeSrvReq && isActiveSeeker ? activeSrvWa : '';
+        const chatMenuTel = activeSrvReq && isActiveSeeker ? activeSrvTel : '';
+        const canShowOnMap = Boolean(
+          (activeSrvReq &&
+            (matchedServiceForActive ||
+              (activeSrvReq.hirerLat !== null && activeSrvReq.hirerLng !== null))) ||
+            (activeReq && (matchedOrderForActive || matchedListingForActive))
+        );
+
+        const handleChatShowOnMap = () => {
+          triggerClickSound();
+          setShowChatScreenMenu(false);
+          if (activeSrvReq) {
+            setIsActiveHireBarHidden(false);
+            if (matchedServiceForActive) {
+              setSelectedServiceId(matchedServiceForActive.id);
+            }
+            lastFittedNavServiceIdRef.current = null;
+            const map = mapInstanceRef.current;
+            if (map) {
+              const destLat =
+                matchedServiceForActive?.hirerLat ??
+                activeSrvReq.hirerLat ??
+                matchedServiceForActive?.lat ??
+                null;
+              const destLng =
+                matchedServiceForActive?.hirerLng ??
+                activeSrvReq.hirerLng ??
+                matchedServiceForActive?.lng ??
+                null;
+              if (
+                matchedServiceForActive &&
+                destLat !== null &&
+                destLng !== null &&
+                (matchedServiceForActive.lat !== destLat ||
+                  matchedServiceForActive.lng !== destLng)
+              ) {
+                const bounds = L.latLngBounds([
+                  [matchedServiceForActive.lat, matchedServiceForActive.lng],
+                  [destLat, destLng],
+                ]);
+                map.fitBounds(bounds, { padding: [95, 70], maxZoom: 16 });
+              } else if (matchedServiceForActive) {
+                map.setView(
+                  [matchedServiceForActive.lat, matchedServiceForActive.lng],
+                  Math.max(map.getZoom(), 15)
+                );
+              } else if (destLat !== null && destLng !== null) {
+                map.setView([destLat, destLng], Math.max(map.getZoom(), 15));
+              }
+            }
+            setShowBuyApplicantsFullScreen(false);
+            return;
+          }
+          if (activeReq) {
+            const target = matchedOrderForActive ?? matchedListingForActive;
+            if (!target) return;
+            if (activeReq.status === 'accepted') {
+              setActiveItemRoute({
+                id: activeReq.listingId,
+                title: activeReq.listingTitle,
+                locationName: target.locationName,
+                lat: target.lat,
+                lng: target.lng,
+              });
+            } else {
+              if (matchedListingForActive) {
+                setSelectedListing(matchedListingForActive);
+              }
+              const map = mapInstanceRef.current;
+              if (map) {
+                map.setView([target.lat, target.lng], Math.max(map.getZoom(), 15));
+              }
+            }
+            setShowBuyApplicantsFullScreen(false);
+          }
+        };
+
         return (
-          <div className="fixed inset-0 z-[1260] bg-slate-950/25 backdrop-blur-md text-white flex flex-col">
+          <div className="fixed inset-0 z-[1260] bg-[#F0F2F5] text-slate-900 flex flex-col">
+            <FloatingToolsWallpaper />
+            {hasActiveChat && showChatScreenMenu && (
+              <div
+                className="fixed inset-0 z-[1340] bg-slate-950/25"
+                onClick={() => setShowChatScreenMenu(false)}
+              />
+            )}
             {/* Full-Screen Top Header (White) */}
-            <div className="w-full px-4 py-3.5 border-b border-slate-200 bg-white/95 backdrop-blur-xl text-slate-900 flex items-center justify-between gap-3 shrink-0 shadow-sm">
-              <div className="flex items-center gap-3 min-w-0">
+            <div className="relative z-[1350] w-full px-3 sm:px-4 py-3 border-b border-slate-200 bg-white text-slate-900 grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2 shrink-0 shadow-sm">
+              <div className="flex items-center gap-2.5 min-w-0">
                 <button
                   type="button"
                   onClick={() => {
-                    if (activeReq) {
-                      triggerClickSound();
-                      setActiveBuyChatRequestId(null);
-                      setBuyChatError(null);
+                    if (hasActiveChat) {
+                      clearActiveChat();
                     } else {
                       closeBuyApplicantsFullScreen();
+                      setActiveOverlay('menu');
                     }
                   }}
-                  aria-label={activeReq ? 'Back to Contacts' : 'Back to Map'}
-                  className="w-10 h-10 rounded-full bg-slate-100 hover:bg-slate-200 border border-slate-200 flex items-center justify-center shrink-0 cursor-pointer transition-colors"
+                  aria-label={hasActiveChat ? 'Back to Contacts' : 'Back to Menu'}
+                  className="w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-slate-100 hover:bg-slate-200 border border-slate-200 flex items-center justify-center shrink-0 cursor-pointer transition-colors"
                 >
                   <ArrowLeft className="w-5 h-5 text-slate-700" />
                 </button>
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2">
-                    <h2 className="text-base sm:text-lg font-semibold text-slate-900 truncate">
-                      {activeReq
-                        ? partnerName
-                        : isDeleteMode
-                        ? `Select Contacts to Delete`
-                        : 'Contacts & Chat'}
-                    </h2>
-                    {!activeReq && pendingIncomingBuyRequests.length > 0 && !isDeleteMode && (
-                      <span className="px-2 py-0.5 rounded-full bg-blue-600 text-white text-[11px] font-bold shrink-0">
-                        {pendingIncomingBuyRequests.length} Pending
-                      </span>
-                    )}
-                    {!activeReq && isDeleteMode && (
-                      <span className="px-2 py-0.5 rounded-full bg-rose-600 text-white text-[11px] font-bold shrink-0">
-                        {selectedContactIds.size} Selected
-                      </span>
-                    )}
-                    {activeReq && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          triggerClickSound();
-                          setActiveBuyChatRequestId(null);
-                          setBuyChatError(null);
-                        }}
-                        className="text-[11px] font-medium px-2.5 py-0.5 rounded-full bg-slate-100 hover:bg-slate-200 border border-slate-200 text-slate-800 cursor-pointer shrink-0"
-                      >
-                        Contacts
-                      </button>
-                    )}
+                {!hasActiveChat && (
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5">
+                      <h2 className="text-sm sm:text-lg font-semibold text-slate-900 truncate">
+                        {isDeleteMode ? 'Select Contacts to Delete' : 'Contacts & Chat'}
+                      </h2>
+                      {totalPendingChats > 0 && !isDeleteMode && (
+                        <span className="px-2 py-0.5 rounded-full bg-blue-600 text-white text-[10px] sm:text-[11px] font-bold shrink-0">
+                          {totalPendingChats} Pending
+                        </span>
+                      )}
+                      {isDeleteMode && (
+                        <span className="px-2 py-0.5 rounded-full bg-rose-600 text-white text-[10px] sm:text-[11px] font-bold shrink-0">
+                          {selectedContactIds.size} Selected
+                        </span>
+                      )}
+                    </div>
+                    <p
+                      className={`text-[11px] sm:text-xs truncate ${
+                        isDeleteMode ? 'text-rose-600 font-medium' : 'text-slate-600'
+                      }`}
+                    >
+                      {isDeleteMode
+                        ? 'Click on contacts to select or deselect for deletion'
+                        : 'Click on a contact to open chat and manage offers or gigs'}
+                    </p>
                   </div>
-                  <p
-                    className={`text-xs truncate ${
-                      activeReq && isActivePartnerTyping
-                        ? 'text-emerald-600 font-semibold'
-                        : isDeleteMode
-                        ? 'text-rose-600 font-medium'
-                        : 'text-slate-600'
-                    }`}
-                  >
-                    {activeReq
-                      ? isActivePartnerTyping
-                        ? `${partnerName} is typing...`
-                        : `${activeReq.listingTitle} • ${activeReq.price}`
-                      : isDeleteMode
-                      ? 'Click on contacts to select or deselect for deletion'
-                      : 'Click on a contact to open chat and manage offers'}
-                  </p>
-                </div>
+                )}
               </div>
-              <div className="flex items-center gap-2 shrink-0">
-                {!activeReq && (
+
+              {/* Centered User Profile Logo */}
+              <button
+                type="button"
+                onClick={() => {
+                  triggerClickSound();
+                  setShowBuyApplicantsFullScreen(false);
+                  setActiveOverlay('profile');
+                }}
+                title={currentUser?.displayName ? `${currentUser.displayName} — Open Profile` : 'My Profile'}
+                aria-label="Open User Profile"
+                className="relative flex flex-col items-center justify-center shrink-0 cursor-pointer group focus:outline-none"
+              >
+                <div className="w-10 h-10 rounded-full p-0.5 bg-gradient-to-br from-cyan-500 via-blue-500 to-indigo-500 shadow-md group-hover:scale-105 transition-transform">
+                  {effectiveSelfie ? (
+                    <img
+                      src={effectiveSelfie}
+                      alt={currentUser?.displayName || 'User profile'}
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full rounded-full object-cover bg-white"
+                    />
+                  ) : (
+                    <div className="w-full h-full rounded-full bg-blue-600 flex items-center justify-center">
+                      <UserIcon className="w-5 h-5 text-white" />
+                    </div>
+                  )}
+                </div>
+                {!hasActiveChat && currentUser?.displayName && (
+                  <span className="hidden sm:block text-[10px] font-semibold text-slate-600 max-w-[96px] truncate leading-tight mt-0.5">
+                    {currentUser.displayName}
+                  </span>
+                )}
+              </button>
+
+              {/* Right Controls: Clear / Delete (Contacts) + Chat-Only 3-Dot Menu + Close */}
+              <div className="flex items-center justify-end gap-1.5 sm:gap-2 shrink-0">
+                {!hasActiveChat && filteredUnifiedContacts.length > 0 && (
                   <button
                     type="button"
                     onClick={() => {
@@ -13731,66 +18721,193 @@ export default function App() {
                     title={
                       isDeleteMode
                         ? selectedContactIds.size > 0
-                          ? `Delete ${selectedContactIds.size} Selected Contact(s)`
+                          ? `Clear ${selectedContactIds.size} Selected Contact(s)`
                           : 'Cancel Selection Mode'
-                        : 'Select Contacts to Delete'
+                        : 'Select Contacts to Clear'
                     }
                     aria-label={
                       isDeleteMode
                         ? selectedContactIds.size > 0
-                          ? `Delete ${selectedContactIds.size} Selected Contact(s)`
+                          ? `Clear ${selectedContactIds.size} Selected Contact(s)`
                           : 'Cancel Selection Mode'
-                        : 'Select Contacts to Delete'
+                        : 'Select Contacts to Clear'
                     }
-                    className={`w-10 h-10 rounded-full border flex items-center justify-center shrink-0 cursor-pointer transition-all ${
+                    className={`w-9 h-9 sm:w-10 sm:h-10 rounded-full border flex items-center justify-center shrink-0 cursor-pointer transition-all ${
                       isDeleteMode
                         ? 'bg-rose-600 hover:bg-rose-700 text-white border-rose-600 shadow-md ring-4 ring-rose-500/25 scale-105'
                         : 'bg-slate-100 hover:bg-rose-50 border-slate-200 text-slate-700 hover:text-rose-600'
                     }`}
                   >
                     {isBulkDeleting ? (
-                      <Loader2 className="w-5 h-5 animate-spin text-white" />
+                      <Loader2 className="w-4 h-4 sm:w-5 sm:h-5 animate-spin text-white" />
                     ) : (
-                      <Trash2 className="w-5 h-5" />
+                      <Trash2 className="w-4 h-4 sm:w-5 sm:h-5" />
                     )}
                   </button>
                 )}
-                {activeReq && (
-                  <button
-                    type="button"
-                    onClick={() => void handleRemoveContact(activeReq.id)}
-                    disabled={deletingContactId === activeReq.id}
-                    title={`Delete contact ${partnerName}`}
-                    aria-label={`Delete contact ${partnerName}`}
-                    className="w-10 h-10 rounded-full bg-slate-100 hover:bg-rose-100 text-slate-600 hover:text-rose-600 border border-slate-200 flex items-center justify-center shrink-0 cursor-pointer transition-colors"
-                  >
-                    {deletingContactId === activeReq.id ? (
-                      <Loader2 className="w-5 h-5 animate-spin text-rose-600" />
-                    ) : (
-                      <Trash2 className="w-5 h-5" />
+                {hasActiveChat && (
+                  <div className="relative shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        triggerClickSound();
+                        setShowChatScreenMenu((prev) => !prev);
+                      }}
+                      title="Chat Options"
+                      aria-label="Open Chat Actions Menu"
+                      aria-expanded={showChatScreenMenu}
+                      className={`relative w-9 h-9 sm:w-10 sm:h-10 rounded-full border flex items-center justify-center shrink-0 cursor-pointer transition-all active:scale-95 animate-menu-glow ${
+                        showChatScreenMenu
+                          ? 'bg-gradient-to-br from-cyan-400 via-blue-500 to-indigo-600 text-white border-white ring-4 ring-cyan-400/40'
+                          : 'bg-gradient-to-br from-cyan-500 via-blue-600 to-indigo-600 hover:from-cyan-400 hover:via-blue-500 hover:to-indigo-500 text-white border-cyan-300/85'
+                      }`}
+                    >
+                      <MoreVertical className="w-4 h-4 sm:w-5 sm:h-5 text-white drop-shadow-[0_0_6px_rgba(255,255,255,0.9)]" />
+                    </button>
+
+                    {showChatScreenMenu && (
+                      <div className="absolute right-0 top-full mt-2 w-60 rounded-2xl bg-white border border-slate-200 shadow-[0_18px_45px_rgba(15,23,42,0.35)] p-2 z-[1360] text-slate-900 space-y-1">
+                        {chatMenuWa ? (
+                          <a
+                            href={`https://wa.me/${chatMenuWa}`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            onClick={() => {
+                              triggerClickSound();
+                              setShowChatScreenMenu(false);
+                            }}
+                            className="w-full px-3 py-2.5 rounded-xl bg-emerald-50/70 hover:bg-emerald-100 text-slate-900 hover:text-emerald-800 text-xs font-semibold flex items-center gap-3 transition-colors"
+                          >
+                            <span className="w-8 h-8 rounded-full bg-emerald-600 text-white flex items-center justify-center shrink-0 shadow-sm">
+                              <MessageCircle className="w-4 h-4" />
+                            </span>
+                            <span>WhatsApp</span>
+                          </a>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled
+                            className="w-full px-3 py-2.5 rounded-xl text-slate-500 text-xs font-semibold flex items-center justify-between gap-2 cursor-not-allowed opacity-75"
+                          >
+                            <span className="flex items-center gap-3">
+                              <span className="w-8 h-8 rounded-full bg-emerald-500/35 text-emerald-700 flex items-center justify-center shrink-0">
+                                <MessageCircle className="w-4 h-4" />
+                              </span>
+                              <span>WhatsApp</span>
+                            </span>
+                            <span className="text-[10px] font-normal text-slate-400">
+                              No phone
+                            </span>
+                          </button>
+                        )}
+
+                        {chatMenuTel ? (
+                          <a
+                            href={`tel:${chatMenuTel}`}
+                            onClick={() => {
+                              triggerClickSound();
+                              setShowChatScreenMenu(false);
+                            }}
+                            className="w-full px-3 py-2.5 rounded-xl bg-blue-50/70 hover:bg-blue-100 text-slate-900 hover:text-blue-800 text-xs font-semibold flex items-center gap-3 transition-colors"
+                          >
+                            <span className="w-8 h-8 rounded-full bg-blue-600 text-white flex items-center justify-center shrink-0 shadow-sm">
+                              <Phone className="w-4 h-4" />
+                            </span>
+                            <span>Call</span>
+                          </a>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled
+                            className="w-full px-3 py-2.5 rounded-xl text-slate-500 text-xs font-semibold flex items-center justify-between gap-2 cursor-not-allowed opacity-75"
+                          >
+                            <span className="flex items-center gap-3">
+                              <span className="w-8 h-8 rounded-full bg-blue-500/35 text-blue-700 flex items-center justify-center shrink-0">
+                                <Phone className="w-4 h-4" />
+                              </span>
+                              <span>Call</span>
+                            </span>
+                            <span className="text-[10px] font-normal text-slate-400">
+                              No phone
+                            </span>
+                          </button>
+                        )}
+
+                        {canShowOnMap ? (
+                          <button
+                            type="button"
+                            onClick={handleChatShowOnMap}
+                            className="w-full px-3 py-2.5 rounded-xl bg-cyan-50/70 hover:bg-cyan-100 text-slate-900 hover:text-cyan-800 text-xs font-semibold flex items-center gap-3 cursor-pointer transition-colors text-left"
+                          >
+                            <span className="w-8 h-8 rounded-full bg-cyan-600 text-white flex items-center justify-center shrink-0 shadow-sm">
+                              <Navigation className="w-4 h-4" />
+                            </span>
+                            <span>Show on Map</span>
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled
+                            className="w-full px-3 py-2.5 rounded-xl text-slate-500 text-xs font-semibold flex items-center justify-between gap-2 cursor-not-allowed opacity-75 text-left"
+                          >
+                            <span className="flex items-center gap-3">
+                              <span className="w-8 h-8 rounded-full bg-cyan-500/35 text-cyan-700 flex items-center justify-center shrink-0">
+                                <Navigation className="w-4 h-4" />
+                              </span>
+                              <span>Show on Map</span>
+                            </span>
+                            <span className="text-[10px] font-normal text-slate-400">
+                              Unavailable
+                            </span>
+                          </button>
+                        )}
+
+                        {activeSrvReq &&
+                          (activeSrvReq.status === 'pending' ||
+                            activeSrvReq.status === 'accepted') && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                triggerClickSound();
+                                setShowChatScreenMenu(false);
+                                handleOpenCancelGigModal(
+                                  isActiveSeeker ? 'seeker' : 'hirer',
+                                  matchedServiceForActive,
+                                  activeSrvReq
+                                );
+                              }}
+                              className="w-full px-3 py-2.5 rounded-xl bg-rose-50/70 hover:bg-rose-100 text-rose-800 hover:text-rose-900 text-xs font-semibold flex items-center gap-3 cursor-pointer transition-colors text-left"
+                            >
+                              <span className="w-8 h-8 rounded-full bg-rose-600 text-white flex items-center justify-center shrink-0 shadow-sm">
+                                <X className="w-4 h-4" />
+                              </span>
+                              <span>Cancel Gig</span>
+                            </button>
+                          )}
+                      </div>
                     )}
-                  </button>
+                  </div>
                 )}
                 <button
                   type="button"
                   onClick={closeBuyApplicantsFullScreen}
                   aria-label="Close Chat"
-                  className="w-10 h-10 rounded-full bg-slate-100 hover:bg-slate-200 border border-slate-200 flex items-center justify-center shrink-0 cursor-pointer transition-colors"
+                  className="w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-slate-100 hover:bg-slate-200 border border-slate-200 flex items-center justify-center shrink-0 cursor-pointer transition-colors"
                 >
-                  <X className="w-5 h-5 text-slate-700" />
+                  <X className="w-4 h-4 sm:w-5 sm:h-5 text-slate-700" />
                 </button>
               </div>
             </div>
 
             {!currentUser ? (
               <div className="flex-1 flex items-center justify-center p-4 overflow-y-auto">
-                <div className="w-full max-w-md rounded-3xl bg-white/15 backdrop-blur-xl border border-white/25 p-6 shadow-2xl">
+                <div className="w-full max-w-md rounded-3xl bg-white border border-slate-200 p-6 shadow-2xl">
                   {renderManualAuthPanel(
-                    'Sign in or create an account to view contacts and chat with item owners or buyers.'
+                    'Sign in or create an account to view contacts and chat with seekers, clients, buyers, or item owners.'
                   )}
                 </div>
               </div>
-            ) : !activeReq ? (
+            ) : !hasActiveChat ? (
               /* Contacts-First Directory View */
               <div className="flex-1 min-h-0 flex flex-col w-full max-w-3xl mx-auto p-4 gap-3">
                 <div className="relative shrink-0">
@@ -13799,54 +18916,56 @@ export default function App() {
                     type="text"
                     value={contactSearchQuery}
                     onChange={(e) => setContactSearchQuery(e.target.value)}
-                    placeholder="Search contacts or items..."
+                    placeholder="Search contacts, services, or items..."
                     className="w-full pl-10 pr-4 py-3 rounded-2xl bg-white border border-slate-200 text-slate-900 placeholder-slate-400 text-sm shadow-md focus:outline-none focus:ring-2 focus:ring-blue-500/30"
                   />
                 </div>
 
                 {isDeleteMode ? (
-                  <div className="flex items-center justify-between px-3.5 py-2.5 rounded-2xl bg-rose-50 border border-rose-200 shadow-sm shrink-0 gap-2 flex-wrap animate-in fade-in slide-in-from-top-1 duration-150">
-                    <div className="flex items-center gap-2">
+                  <div className="flex items-center justify-between px-2.5 h-8 rounded-full bg-white border border-rose-200 shadow-sm shrink-0 gap-1.5 animate-in fade-in slide-in-from-top-1 duration-150">
+                    <div className="flex items-center gap-1.5">
                       <button
                         type="button"
                         onClick={() => {
                           triggerClickSound();
-                          if (filteredContacts.length > 0 && selectedContactIds.size === filteredContacts.length) {
+                          if (allFilteredSelected) {
                             setSelectedContactIds(new Set());
                           } else {
-                            setSelectedContactIds(new Set(filteredContacts.map((c) => c.id)));
+                            setSelectedContactIds(new Set(filteredSelectableKeys));
                           }
                         }}
-                        title={filteredContacts.length > 0 && selectedContactIds.size === filteredContacts.length ? 'Deselect All Contacts' : 'Select All Contacts'}
-                        aria-label={filteredContacts.length > 0 && selectedContactIds.size === filteredContacts.length ? 'Deselect All Contacts' : 'Select All Contacts'}
-                        className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-rose-200 bg-white hover:bg-rose-100/50 text-rose-900 text-xs font-semibold cursor-pointer transition-colors"
+                        title={allFilteredSelected ? 'Deselect All Contacts' : 'Select All Contacts'}
+                        aria-label={allFilteredSelected ? 'Deselect All Contacts' : 'Select All Contacts'}
+                        className="flex items-center gap-1 h-6 px-2 rounded-full border border-rose-200 bg-white hover:bg-rose-100/50 text-rose-900 text-[11px] font-semibold cursor-pointer transition-colors"
                       >
-                        {filteredContacts.length > 0 && selectedContactIds.size === filteredContacts.length ? (
-                          <CheckSquare className="w-4 h-4 text-rose-600" />
+                        {allFilteredSelected ? (
+                          <CheckSquare className="w-3.5 h-3.5 text-rose-600" />
                         ) : (
-                          <Square className="w-4 h-4 text-rose-400" />
+                          <Square className="w-3.5 h-3.5 text-rose-400" />
                         )}
-                        <span>
-                          {filteredContacts.length > 0 && selectedContactIds.size === filteredContacts.length ? 'Deselect All' : 'Select All'}
-                        </span>
+                        <span>{allFilteredSelected ? 'None' : 'All'}</span>
                       </button>
-                      <span className="text-xs font-semibold text-rose-900">
-                        {selectedContactIds.size} of {filteredContacts.length} selected
+                      <span className="text-[11px] font-semibold text-rose-900 tabular-nums">
+                        {selectedContactIds.size}/{filteredUnifiedContacts.length}
                       </span>
                     </div>
 
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-1.5">
                       {selectedContactIds.size > 0 && (
                         <button
                           type="button"
                           onClick={() => void handleRemoveSelectedContacts()}
                           disabled={isBulkDeleting}
-                          title="Delete selected contacts"
-                          aria-label="Delete selected contacts"
-                          className="px-3.5 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer shadow-sm transition-all disabled:opacity-50"
+                          title="Clear selected contacts"
+                          aria-label="Clear selected contacts"
+                          className="h-6 px-2.5 rounded-full bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-semibold flex items-center gap-1 cursor-pointer shadow-sm transition-all disabled:opacity-50"
                         >
-                          {isBulkDeleting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Trash2 className="w-3.5 h-3.5" />}
-                          <span>Delete ({selectedContactIds.size})</span>
+                          {isBulkDeleting ? (
+                            <Loader2 className="w-3 h-3 animate-spin" />
+                          ) : (
+                            <Trash2 className="w-3 h-3" />
+                          )}
+                          <span>Clear ({selectedContactIds.size})</span>
                         </button>
                       )}
                       <button
@@ -13856,48 +18975,231 @@ export default function App() {
                           setIsDeleteMode(false);
                           setSelectedContactIds(new Set());
                         }}
-                        className="px-3 py-1.5 rounded-xl bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 text-xs font-medium cursor-pointer transition-colors"
+                        title="Cancel selection"
+                        aria-label="Cancel selection"
+                        className="w-6 h-6 rounded-full bg-white hover:bg-slate-100 border border-slate-200 text-slate-600 flex items-center justify-center cursor-pointer transition-colors"
                       >
-                        Cancel
+                        <X className="w-3.5 h-3.5" />
                       </button>
                     </div>
                   </div>
                 ) : (
-                  <div className="flex items-center justify-between px-3.5 py-2.5 rounded-2xl bg-white/95 border border-slate-200 shadow-sm shrink-0 gap-2">
-                    <p className="text-xs font-semibold uppercase tracking-wider text-slate-800">
-                      Contacts ({filteredContacts.length})
-                    </p>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        triggerClickSound();
-                        setIsDeleteMode(true);
-                      }}
-                      title="Select contacts to delete"
-                      aria-label="Select contacts to delete"
-                      className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-rose-50 text-slate-600 hover:text-rose-600 text-xs font-semibold cursor-pointer transition-colors border border-slate-200"
-                    >
-                      <Trash2 className="w-3.5 h-3.5 text-rose-500" />
-                      <span>Select to delete</span>
-                    </button>
+                  <div className="flex items-center justify-between shrink-0 gap-2">
+                    <div className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-full bg-white border border-slate-200 shadow-sm">
+                      <span className="text-[11px] font-semibold text-slate-800">Contacts</span>
+                      <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-blue-600 text-white text-[10px] font-bold flex items-center justify-center tabular-nums">
+                        {filteredUnifiedContacts.length}
+                      </span>
+                    </div>
+                    {filteredUnifiedContacts.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          triggerClickSound();
+                          setIsDeleteMode(true);
+                        }}
+                        title="Select contacts to clear"
+                        aria-label="Select contacts to clear"
+                        className="inline-flex items-center gap-1 h-7 px-2.5 rounded-full bg-white hover:bg-rose-50 text-slate-600 hover:text-rose-600 text-[11px] font-semibold cursor-pointer transition-colors border border-slate-200 shadow-sm"
+                      >
+                        <Trash2 className="w-3 h-3 text-rose-500" />
+                        <span>Clear</span>
+                      </button>
+                    )}
                   </div>
                 )}
 
                 <div className="flex-1 min-h-0 overflow-y-auto space-y-2.5 pr-0.5">
-                  {filteredContacts.length === 0 ? (
-                    <div className="p-8 rounded-3xl bg-white/95 backdrop-blur-md border border-slate-200 text-slate-900 text-center space-y-2 shadow-md">
+                  {filteredUnifiedContacts.length === 0 ? (
+                    <div className="p-8 rounded-3xl bg-white border border-slate-200 text-slate-900 text-center space-y-2 shadow-md">
                       <MessageCircle className="w-8 h-8 text-slate-400 mx-auto" />
                       <p className="text-sm font-semibold text-slate-900">
-                        {allBuyChatRequests.length === 0 ? 'No contacts yet' : 'No matching contacts'}
+                        {allUnifiedContacts.length === 0 ? 'No contacts yet' : 'No matching contacts'}
                       </p>
                       <p className="text-xs text-slate-600 max-w-sm mx-auto">
-                        {allBuyChatRequests.length === 0
-                          ? 'When you apply to buy an item or someone requests to buy yours, they will appear in your contacts here.'
-                          : 'Try a different contact name or item title.'}
+                        {allUnifiedContacts.length === 0
+                          ? 'When you hire a seeker, receive a gig request, or send a buy offer, your contacts will appear here to chat.'
+                          : 'Try a different contact name, service, or item title.'}
                       </p>
                     </div>
                   ) : (
-                    filteredContacts.map((req) => {
+                    filteredUnifiedContacts.map((item) => {
+                      const selKey = getContactSelectionKey(item);
+                      const isSelected = selectedContactIds.has(selKey);
+
+                      if (item.kind === 'service') {
+                        const req = item.req;
+                        const {
+                          userIsSeeker,
+                          contactName,
+                          latestMsg,
+                          partnerTyping,
+                          hasPhoto,
+                          avatarUrl,
+                        } = getServiceContactSummary(req);
+                        const isLastMine = Boolean(latestMsg && latestMsg.senderId === currentUser.uid);
+                        return (
+                          <div
+                            key={`srv-contact-card-${req.id}`}
+                            onClick={() => {
+                              if (isDeleteMode) {
+                                toggleContactSelection(selKey);
+                                return;
+                              }
+                              triggerClickSound();
+                              setActiveBuyChatRequestId(null);
+                              setActiveServiceChatRequestId(req.id);
+                              setBuyChatError(null);
+                            }}
+                            className={`w-full text-left p-3.5 rounded-2xl border transition-all flex items-center gap-3 shadow-md cursor-pointer ${
+                              isDeleteMode && isSelected
+                                ? 'bg-rose-50 border-rose-300 ring-2 ring-rose-500/20 text-slate-900'
+                                : isDeleteMode
+                                ? 'bg-white hover:bg-rose-50/60 border-slate-200 text-slate-900'
+                                : 'bg-white hover:bg-slate-50 border-cyan-200 text-slate-900'
+                            }`}
+                          >
+                            {isDeleteMode && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  toggleContactSelection(selKey);
+                                }}
+                                title={isSelected ? `Deselect ${contactName}` : `Select ${contactName}`}
+                                aria-label={isSelected ? `Deselect ${contactName}` : `Select ${contactName}`}
+                                className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 cursor-pointer transition-all border ${
+                                  isSelected
+                                    ? 'bg-rose-600 border-rose-600 text-white shadow-sm ring-2 ring-rose-500/25 scale-105'
+                                    : 'bg-white hover:bg-rose-50 border-slate-300 text-slate-400 hover:text-rose-600'
+                                }`}
+                              >
+                                {isSelected ? (
+                                  <Check className="w-4 h-4 stroke-[2.5]" />
+                                ) : (
+                                  <Circle className="w-4 h-4" />
+                                )}
+                              </button>
+                            )}
+                            <div className="relative shrink-0">
+                              {hasPhoto ? (
+                                <img
+                                  src={avatarUrl}
+                                  alt={contactName}
+                                  referrerPolicy="no-referrer"
+                                  className="w-12 h-12 rounded-full object-cover border-2 border-cyan-400"
+                                />
+                              ) : (
+                                <div className="w-12 h-12 rounded-full bg-cyan-600 flex items-center justify-center">
+                                  <UserIcon className="w-6 h-6 text-white" />
+                                </div>
+                              )}
+                              {req.status === 'pending' && (
+                                <span className="absolute -bottom-0.5 -right-0.5 w-3.5 h-3.5 rounded-full bg-cyan-500 border-2 border-white" />
+                              )}
+                            </div>
+
+                            <div className="min-w-0 flex-1 space-y-1">
+                              <div className="flex items-center justify-between gap-2">
+                                <div className="flex items-center gap-2 min-w-0">
+                                  <p className="text-sm font-semibold text-slate-900 truncate">
+                                    {contactName}
+                                  </p>
+                                  <span className="text-[10px] px-2 py-0.5 rounded-full bg-cyan-50 text-cyan-800 border border-cyan-200 font-semibold shrink-0">
+                                    {userIsSeeker ? 'Client' : 'Seeker'}
+                                  </span>
+                                </div>
+                                <span
+                                  className={`text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full text-white shrink-0 ${
+                                    req.status === 'accepted'
+                                      ? 'bg-emerald-600'
+                                      : req.status === 'completed'
+                                      ? 'bg-emerald-700'
+                                      : req.status === 'pending'
+                                      ? 'bg-cyan-600'
+                                      : 'bg-slate-500'
+                                  }`}
+                                >
+                                  {req.status}
+                                </span>
+                              </div>
+
+                              <p className="text-xs text-slate-600 truncate">
+                                {req.serviceTitle} •{' '}
+                                <span className="text-emerald-700 font-semibold">{req.rate}</span>
+                              </p>
+
+                              <div className="flex items-center gap-1.5 text-xs">
+                                {partnerTyping ? (
+                                  <span className="text-emerald-600 font-semibold flex items-center gap-1">
+                                    <span>typing</span>
+                                    <span className="inline-flex gap-0.5">
+                                      <span className="w-1 h-1 rounded-full bg-emerald-600 animate-bounce" />
+                                      <span
+                                        className="w-1 h-1 rounded-full bg-emerald-600 animate-bounce"
+                                        style={{ animationDelay: '0.15s' }}
+                                      />
+                                      <span
+                                        className="w-1 h-1 rounded-full bg-emerald-600 animate-bounce"
+                                        style={{ animationDelay: '0.3s' }}
+                                      />
+                                    </span>
+                                  </span>
+                                ) : latestMsg ? (
+                                  <div className="flex items-center gap-1 min-w-0 text-slate-600">
+                                    {isLastMine &&
+                                      (latestMsg.receivedByRecipient ? (
+                                        <CheckCheck
+                                          className="w-3.5 h-3.5 text-emerald-600 shrink-0"
+                                          strokeWidth={2.5}
+                                          aria-label="Received"
+                                        />
+                                      ) : (
+                                        <Check
+                                          className="w-3.5 h-3.5 text-slate-400 shrink-0"
+                                          aria-label="Sent"
+                                        />
+                                      ))}
+                                    <p className="truncate">
+                                      {isLastMine ? `You: ${latestMsg.text}` : latestMsg.text}
+                                    </p>
+                                  </div>
+                                ) : req.note ? (
+                                  <p className="text-slate-500 truncate italic">"{req.note}"</p>
+                                ) : (
+                                  <p className="text-slate-500 truncate">Click to start chatting</p>
+                                )}
+                              </div>
+                            </div>
+
+                            {!isDeleteMode && (
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                <span className="w-8 h-8 rounded-full bg-sky-50 border border-sky-200 text-sky-600 flex items-center justify-center">
+                                  <MessageCircle className="w-4 h-4" />
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={(e) =>
+                                    void handleRemoveContact(req.id, e, 'service', req.status)
+                                  }
+                                  disabled={deletingContactId === req.id}
+                                  title="Clear Contact"
+                                  aria-label="Clear Contact"
+                                  className="w-8 h-8 rounded-full bg-slate-100 hover:bg-rose-100 text-slate-500 hover:text-rose-600 flex items-center justify-center shrink-0 cursor-pointer transition-colors"
+                                >
+                                  {deletingContactId === req.id ? (
+                                    <Loader2 className="w-4 h-4 animate-spin text-rose-600" />
+                                  ) : (
+                                    <Trash2 className="w-4 h-4" />
+                                  )}
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      }
+
+                      const req = item.req;
                       const {
                         userIsSeller,
                         contactName,
@@ -13914,19 +19216,15 @@ export default function App() {
                           key={`contact-card-${req.id}`}
                           onClick={() => {
                             if (isDeleteMode) {
-                              triggerClickSound();
-                              const next = new Set(selectedContactIds);
-                              if (next.has(req.id)) next.delete(req.id);
-                              else next.add(req.id);
-                              setSelectedContactIds(next);
+                              toggleContactSelection(selKey);
                             }
                           }}
-                          className={`w-full text-left p-3.5 rounded-2xl border backdrop-blur-md transition-all flex items-center gap-3 shadow-md ${
-                            isDeleteMode && selectedContactIds.has(req.id)
-                              ? 'bg-rose-50/90 border-rose-300 ring-2 ring-rose-500/20 text-slate-900 cursor-pointer'
+                          className={`w-full text-left p-3.5 rounded-2xl border transition-all flex items-center gap-3 shadow-md ${
+                            isDeleteMode && isSelected
+                              ? 'bg-rose-50 border-rose-300 ring-2 ring-rose-500/20 text-slate-900 cursor-pointer'
                               : isDeleteMode
-                              ? 'bg-white/95 hover:bg-rose-50/40 border-slate-200 text-slate-900 cursor-pointer'
-                              : 'bg-white/95 hover:bg-white border-slate-200 text-slate-900'
+                              ? 'bg-white hover:bg-rose-50/60 border-slate-200 text-slate-900 cursor-pointer'
+                              : 'bg-white hover:bg-slate-50 border-slate-200 text-slate-900'
                           }`}
                         >
                           {isDeleteMode && (
@@ -13934,21 +19232,25 @@ export default function App() {
                               type="button"
                               onClick={(e) => {
                                 e.stopPropagation();
-                                triggerClickSound();
-                                const next = new Set(selectedContactIds);
-                                if (next.has(req.id)) next.delete(req.id);
-                                else next.add(req.id);
-                                setSelectedContactIds(next);
+                                toggleContactSelection(selKey);
                               }}
-                              title={selectedContactIds.has(req.id) ? `Deselect ${contactName}` : `Select ${contactName}`}
-                              aria-label={selectedContactIds.has(req.id) ? `Deselect ${contactName}` : `Select ${contactName}`}
+                              title={
+                                isSelected
+                                  ? `Deselect ${contactName}`
+                                  : `Select ${contactName}`
+                              }
+                              aria-label={
+                                isSelected
+                                  ? `Deselect ${contactName}`
+                                  : `Select ${contactName}`
+                              }
                               className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 cursor-pointer transition-all border ${
-                                selectedContactIds.has(req.id)
+                                isSelected
                                   ? 'bg-rose-600 border-rose-600 text-white shadow-sm ring-2 ring-rose-500/25 scale-105'
                                   : 'bg-white hover:bg-rose-50 border-slate-300 text-slate-400 hover:text-rose-600'
                               }`}
                             >
-                              {selectedContactIds.has(req.id) ? (
+                              {isSelected ? (
                                 <Check className="w-4 h-4 stroke-[2.5]" />
                               ) : (
                                 <Circle className="w-4 h-4" />
@@ -13959,99 +19261,101 @@ export default function App() {
                             onClick={() => {
                               if (!isDeleteMode) {
                                 triggerClickSound();
+                                setActiveServiceChatRequestId(null);
                                 setActiveBuyChatRequestId(req.id);
                                 setBuyChatError(null);
                               }
                             }}
                             className="flex items-center gap-3.5 flex-1 min-w-0 cursor-pointer"
                           >
-                          <div className="relative shrink-0">
-                            {hasPhoto ? (
-                              <img
-                                src={avatarUrl}
-                                alt={contactName}
-                                referrerPolicy="no-referrer"
-                                className="w-12 h-12 rounded-full object-cover border-2 border-slate-200"
-                              />
-                            ) : (
-                              <div className="w-12 h-12 rounded-full bg-blue-600 flex items-center justify-center">
-                                <UserIcon className="w-6 h-6 text-white" />
-                              </div>
-                            )}
-                            {req.status === 'pending' && (
-                              <span className="absolute -bottom-0.5 -right-0.5 w-3.5 h-3.5 rounded-full bg-blue-500 border-2 border-white" />
-                            )}
-                          </div>
-
-                          <div className="min-w-0 flex-1 space-y-1">
-                            <div className="flex items-center justify-between gap-2">
-                              <div className="flex items-center gap-2 min-w-0">
-                                <p className="text-sm font-semibold text-slate-900 truncate">{contactName}</p>
-                                <span className="text-[10px] px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 border border-slate-200 shrink-0">
-                                  {userIsSeller ? 'Buyer' : 'Owner'}
-                                </span>
-                              </div>
-                              <span
-                                className={`text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full text-white shrink-0 ${
-                                  req.status === 'accepted'
-                                    ? 'bg-emerald-600'
-                                    : req.status === 'declined'
-                                    ? 'bg-slate-500'
-                                    : 'bg-blue-600'
-                                }`}
-                              >
-                                {req.status}
-                              </span>
-                            </div>
-
-                            <p className="text-xs text-slate-600 truncate">
-                              {req.listingTitle} •{' '}
-                              <span className="text-emerald-700 font-semibold">{req.price}</span>
-                            </p>
-
-                            <div className="flex items-center gap-1.5 text-xs">
-                              {partnerTyping ? (
-                                <span className="text-emerald-600 font-semibold flex items-center gap-1">
-                                  <span>typing</span>
-                                  <span className="inline-flex gap-0.5">
-                                    <span className="w-1 h-1 rounded-full bg-emerald-600 animate-bounce" />
-                                    <span
-                                      className="w-1 h-1 rounded-full bg-emerald-600 animate-bounce"
-                                      style={{ animationDelay: '0.15s' }}
-                                    />
-                                    <span
-                                      className="w-1 h-1 rounded-full bg-emerald-600 animate-bounce"
-                                      style={{ animationDelay: '0.3s' }}
-                                    />
-                                  </span>
-                                </span>
-                              ) : latestMsg ? (
-                                <div className="flex items-center gap-1 min-w-0 text-slate-600">
-                                  {isLastMine &&
-                                    (latestMsg.receivedByRecipient ? (
-                                      <CheckCheck
-                                        className="w-3.5 h-3.5 text-emerald-600 shrink-0"
-                                        strokeWidth={2.5}
-                                        aria-label="Received"
-                                      />
-                                    ) : (
-                                      <Check
-                                        className="w-3.5 h-3.5 text-slate-400 shrink-0"
-                                        aria-label="Sent"
-                                      />
-                                    ))}
-                                  <p className="truncate">
-                                    {isLastMine ? `You: ${latestMsg.text}` : latestMsg.text}
-                                  </p>
-                                </div>
-                              ) : req.note ? (
-                                <p className="text-slate-500 truncate italic">"{req.note}"</p>
+                            <div className="relative shrink-0">
+                              {hasPhoto ? (
+                                <img
+                                  src={avatarUrl}
+                                  alt={contactName}
+                                  referrerPolicy="no-referrer"
+                                  className="w-12 h-12 rounded-full object-cover border-2 border-slate-200"
+                                />
                               ) : (
-                                <p className="text-slate-500 truncate">Click to start chatting</p>
+                                <div className="w-12 h-12 rounded-full bg-blue-600 flex items-center justify-center">
+                                  <UserIcon className="w-6 h-6 text-white" />
+                                </div>
+                              )}
+                              {req.status === 'pending' && (
+                                <span className="absolute -bottom-0.5 -right-0.5 w-3.5 h-3.5 rounded-full bg-blue-500 border-2 border-white" />
                               )}
                             </div>
-                          </div>
 
+                            <div className="min-w-0 flex-1 space-y-1">
+                              <div className="flex items-center justify-between gap-2">
+                                <div className="flex items-center gap-2 min-w-0">
+                                  <p className="text-sm font-semibold text-slate-900 truncate">
+                                    {contactName}
+                                  </p>
+                                  <span className="text-[10px] px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 border border-slate-200 shrink-0">
+                                    {userIsSeller ? 'Buyer' : 'Owner'}
+                                  </span>
+                                </div>
+                                <span
+                                  className={`text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full text-white shrink-0 ${
+                                    req.status === 'accepted'
+                                      ? 'bg-emerald-600'
+                                      : req.status === 'declined'
+                                      ? 'bg-slate-500'
+                                      : 'bg-blue-600'
+                                  }`}
+                                >
+                                  {req.status}
+                                </span>
+                              </div>
+
+                              <p className="text-xs text-slate-600 truncate">
+                                {req.listingTitle} •{' '}
+                                <span className="text-emerald-700 font-semibold">{req.price}</span>
+                              </p>
+
+                              <div className="flex items-center gap-1.5 text-xs">
+                                {partnerTyping ? (
+                                  <span className="text-emerald-600 font-semibold flex items-center gap-1">
+                                    <span>typing</span>
+                                    <span className="inline-flex gap-0.5">
+                                      <span className="w-1 h-1 rounded-full bg-emerald-600 animate-bounce" />
+                                      <span
+                                        className="w-1 h-1 rounded-full bg-emerald-600 animate-bounce"
+                                        style={{ animationDelay: '0.15s' }}
+                                      />
+                                      <span
+                                        className="w-1 h-1 rounded-full bg-emerald-600 animate-bounce"
+                                        style={{ animationDelay: '0.3s' }}
+                                      />
+                                    </span>
+                                  </span>
+                                ) : latestMsg ? (
+                                  <div className="flex items-center gap-1 min-w-0 text-slate-600">
+                                    {isLastMine &&
+                                      (latestMsg.receivedByRecipient ? (
+                                        <CheckCheck
+                                          className="w-3.5 h-3.5 text-emerald-600 shrink-0"
+                                          strokeWidth={2.5}
+                                          aria-label="Received"
+                                        />
+                                      ) : (
+                                        <Check
+                                          className="w-3.5 h-3.5 text-slate-400 shrink-0"
+                                          aria-label="Sent"
+                                        />
+                                      ))}
+                                    <p className="truncate">
+                                      {isLastMine ? `You: ${latestMsg.text}` : latestMsg.text}
+                                    </p>
+                                  </div>
+                                ) : req.note ? (
+                                  <p className="text-slate-500 truncate italic">"{req.note}"</p>
+                                ) : (
+                                  <p className="text-slate-500 truncate">Click to start chatting</p>
+                                )}
+                              </div>
+                            </div>
                           </div>
 
                           <div className="flex items-center gap-2 shrink-0">
@@ -14089,12 +19393,112 @@ export default function App() {
               /* Active Contact Conversation View (with Desktop Contacts Sidebar) */
               <div className="flex-1 min-h-0 flex flex-col md:flex-row">
                 {/* Desktop Contacts Sidebar (White) */}
-                <div className="hidden md:flex md:w-80 lg:w-96 flex-col border-r border-slate-200 bg-white/95 backdrop-blur-xl text-slate-900 overflow-y-auto p-3 space-y-2 shrink-0">
+                <div className="hidden md:flex md:w-80 lg:w-96 flex-col border-r border-slate-200 bg-white text-slate-900 overflow-y-auto p-3 space-y-2 shrink-0">
                   <p className="px-1 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-                    Contacts ({allBuyChatRequests.length})
+                    Contacts ({allUnifiedContacts.length})
                   </p>
-                  {allBuyChatRequests.map((req) => {
-                    const selected = activeReq.id === req.id;
+                  {allUnifiedContacts.map((item) => {
+                    if (item.kind === 'service') {
+                      const req = item.req;
+                      const selected = Boolean(activeSrvReq && activeSrvReq.id === req.id);
+                      const {
+                        userIsSeeker,
+                        contactName,
+                        latestMsg,
+                        partnerTyping,
+                        hasPhoto,
+                        avatarUrl,
+                      } = getServiceContactSummary(req);
+                      const isLastMine = Boolean(latestMsg && latestMsg.senderId === currentUser.uid);
+                      return (
+                        <div
+                          key={`fs-srv-req-${req.id}`}
+                          role="button"
+                          tabIndex={0}
+                          onClick={() => {
+                            triggerClickSound();
+                            setActiveBuyChatRequestId(null);
+                            setActiveServiceChatRequestId(req.id);
+                            setBuyChatError(null);
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault();
+                              triggerClickSound();
+                              setActiveBuyChatRequestId(null);
+                              setActiveServiceChatRequestId(req.id);
+                              setBuyChatError(null);
+                            }
+                          }}
+                          className={`w-full text-left p-3 rounded-2xl border transition-all cursor-pointer space-y-1.5 ${
+                            selected
+                              ? 'bg-cyan-50 border-cyan-300 shadow-sm'
+                              : 'bg-slate-50 hover:bg-slate-100 border-slate-200'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span
+                              className={`text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full text-white ${
+                                req.status === 'accepted'
+                                  ? 'bg-emerald-600'
+                                  : req.status === 'completed'
+                                  ? 'bg-emerald-700'
+                                  : req.status === 'pending'
+                                  ? 'bg-cyan-600'
+                                  : 'bg-slate-500'
+                              }`}
+                            >
+                              {userIsSeeker ? 'Client' : 'Seeker'} • {req.status}
+                            </span>
+                            <span className="text-xs font-semibold text-emerald-700">{req.rate}</span>
+                          </div>
+                          <div className="flex items-center gap-2.5">
+                            {hasPhoto ? (
+                              <img
+                                src={avatarUrl}
+                                alt={contactName}
+                                referrerPolicy="no-referrer"
+                                className="w-8 h-8 rounded-full object-cover border border-cyan-300 shrink-0"
+                              />
+                            ) : (
+                              <div className="w-8 h-8 rounded-full bg-cyan-600 flex items-center justify-center shrink-0">
+                                <UserIcon className="w-4 h-4 text-white" />
+                              </div>
+                            )}
+                            <div className="min-w-0 flex-1">
+                              <p className="text-xs font-semibold text-slate-900 truncate">
+                                {contactName}
+                              </p>
+                              {partnerTyping ? (
+                                <p className="text-[11px] text-emerald-600 font-semibold truncate">
+                                  typing...
+                                </p>
+                              ) : latestMsg ? (
+                                <div className="flex items-center gap-1 text-[11px] text-slate-600 min-w-0">
+                                  {isLastMine &&
+                                    (latestMsg.receivedByRecipient ? (
+                                      <CheckCheck
+                                        className="w-3 h-3 text-emerald-600 shrink-0"
+                                        strokeWidth={2.5}
+                                      />
+                                    ) : (
+                                      <Check className="w-3 h-3 text-slate-400 shrink-0" />
+                                    ))}
+                                  <span className="truncate">{latestMsg.text}</span>
+                                </div>
+                              ) : (
+                                <p className="text-[11px] text-slate-500 truncate">
+                                  {req.serviceTitle}
+                                </p>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    }
+
+                    const req = item.req;
+                    const selected = Boolean(activeReq && activeReq.id === req.id);
                     const {
                       userIsSeller,
                       contactName,
@@ -14105,13 +19509,24 @@ export default function App() {
                     } = getContactSummary(req);
                     const isLastMine = Boolean(latestMsg && latestMsg.senderId === currentUser.uid);
                     return (
-                      <button
+                      <div
                         key={`fs-buy-req-${req.id}`}
-                        type="button"
+                        role="button"
+                        tabIndex={0}
                         onClick={() => {
                           triggerClickSound();
+                          setActiveServiceChatRequestId(null);
                           setActiveBuyChatRequestId(req.id);
                           setBuyChatError(null);
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            triggerClickSound();
+                            setActiveServiceChatRequestId(null);
+                            setActiveBuyChatRequestId(req.id);
+                            setBuyChatError(null);
+                          }
                         }}
                         className={`w-full text-left p-3 rounded-2xl border transition-all cursor-pointer space-y-1.5 ${
                           selected
@@ -14187,365 +19602,632 @@ export default function App() {
                             )}
                           </button>
                         </div>
-                      </button>
+                      </div>
                     );
                   })}
                 </div>
 
-                {/* Right Main Panel: Selected Contact Details + Real-Time Chat over Blurred Wallpaper */}
-                <div className="flex-1 min-h-0 flex flex-col bg-slate-950/15 backdrop-blur-sm">
-                  {/* Active Request Summary Bar (White) */}
-                  <div className="px-4 py-3.5 border-b border-slate-200 bg-white/95 backdrop-blur-xl text-slate-900 flex flex-wrap items-center justify-between gap-3 shrink-0 shadow-sm">
-                    <div className="flex items-center gap-3 min-w-0">
-                      {matchedListingForActive?.imageUrls?.[0] &&
-                      isSafeImageSrc(matchedListingForActive.imageUrls[0]) ? (
-                        <img
-                          src={matchedListingForActive.imageUrls[0]}
-                          alt={activeReq.listingTitle}
-                          className="w-11 h-11 rounded-xl object-cover border border-slate-200 shrink-0 shadow-sm"
-                        />
-                      ) : isActiveSeller &&
-                        activeReq.buyerPhotoUrl &&
-                        isSafeImageSrc(activeReq.buyerPhotoUrl) ? (
-                        <img
-                          src={activeReq.buyerPhotoUrl}
-                          alt={partnerName}
-                          referrerPolicy="no-referrer"
-                          className="w-10 h-10 rounded-full object-cover border-2 border-blue-500 shrink-0"
-                        />
-                      ) : (
-                        <div className="w-10 h-10 rounded-full bg-blue-600 flex items-center justify-center shrink-0">
-                          <UserIcon className="w-5 h-5 text-white" />
-                        </div>
-                      )}
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <h3 className="text-sm font-semibold text-slate-900 truncate">{partnerName}</h3>
-                          <span className="text-[11px] px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 border border-slate-200">
-                            {isActiveSeller ? 'Buy Applicant' : 'Item Owner'}
-                          </span>
-                          <span
-                            className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full ${
-                              activeReq.status === 'accepted'
-                                ? 'bg-emerald-600 text-white'
-                                : activeReq.status === 'declined'
-                                ? 'bg-slate-500 text-white'
-                                : 'bg-blue-600 text-white'
-                            }`}
-                          >
-                            {activeReq.status}
-                          </span>
-                        </div>
-                        {isActivePartnerTyping ? (
-                          <p className="text-xs text-emerald-600 font-medium flex items-center gap-1">
-                            <span>{partnerName} is typing</span>
-                            <span className="inline-flex gap-0.5">
-                              <span className="w-1 h-1 rounded-full bg-emerald-600 animate-bounce" />
-                              <span
-                                className="w-1 h-1 rounded-full bg-emerald-600 animate-bounce"
-                                style={{ animationDelay: '0.15s' }}
-                              />
-                              <span
-                                className="w-1 h-1 rounded-full bg-emerald-600 animate-bounce"
-                                style={{ animationDelay: '0.3s' }}
-                              />
-                            </span>
-                          </p>
+                {/* Right Main Panel: Selected Contact Details + Real-Time Chat */}
+                {activeSrvReq ? (
+                  <div className="flex-1 min-h-0 flex flex-col bg-[#F0F2F5]">
+                    {/* Active Service Hire Summary Bar (White) */}
+                    <div className="px-4 py-3.5 border-b border-slate-200 bg-white text-slate-900 flex flex-wrap items-center justify-between gap-3 shrink-0 shadow-sm">
+                      <div className="flex items-center gap-3 min-w-0">
+                        {srvPartnerPhotoUrl && isSafeImageSrc(srvPartnerPhotoUrl) ? (
+                          <img
+                            src={srvPartnerPhotoUrl}
+                            alt={srvPartnerName}
+                            referrerPolicy="no-referrer"
+                            className="w-10 h-10 rounded-full object-cover border-2 border-cyan-500 shrink-0"
+                          />
                         ) : (
-                          <p className="text-xs text-slate-600 truncate">
-                            {activeReq.listingTitle} •{' '}
-                            <span className="text-emerald-700 font-semibold">{activeReq.price}</span>
-                          </p>
+                          <div className="w-10 h-10 rounded-full bg-cyan-600 flex items-center justify-center shrink-0">
+                            <UserIcon className="w-5 h-5 text-white" />
+                          </div>
                         )}
-                      </div>
-                    </div>
-
-                    <div className="flex items-center gap-2 shrink-0">
-                      {isActiveSeller && activeReq.status === 'pending' && (
-                        <>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              triggerClickSound();
-                              void handleAcceptBuyRequest(activeReq);
-                            }}
-                            disabled={processingBuyRequestId !== null}
-                            className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer shadow-sm"
-                          >
-                            {processingBuyRequestId === activeReq.id ? (
-                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                            ) : (
-                              <Check className="w-3.5 h-3.5" />
-                            )}
-                            <span>Accept Applicant</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              triggerClickSound();
-                              void handleDeclineBuyRequest(activeReq);
-                            }}
-                            disabled={processingBuyRequestId !== null}
-                            className="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 border border-slate-200 disabled:opacity-50 text-slate-700 text-xs font-medium cursor-pointer"
-                          >
-                            Decline
-                          </button>
-                        </>
-                      )}
-
-                      {!isActiveSeller &&
-                        activeReq.status === 'accepted' &&
-                        (matchedOrderForActive || matchedListingForActive) && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              triggerClickSound();
-                              const target = matchedOrderForActive ?? matchedListingForActive;
-                              if (!target) return;
-                              setActiveItemRoute({
-                                id: activeReq.listingId,
-                                title: activeReq.listingTitle,
-                                locationName: target.locationName,
-                                lat: target.lat,
-                                lng: target.lng,
-                              });
-                              setShowBuyApplicantsFullScreen(false);
-                            }}
-                            className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer shadow-sm"
-                          >
-                            <Navigation className="w-3.5 h-3.5" />
-                            <span>Pickup Directions</span>
-                          </button>
-                        )}
-                    </div>
-                  </div>
-
-                  {/* Chat Messages Stream */}
-                  <div className="flex-1 min-h-0 overflow-y-auto px-4 py-4 space-y-3">
-                    {activeReq.note && (
-                      <div className="max-w-lg mx-auto p-3 rounded-2xl bg-white/90 backdrop-blur-md border border-slate-200 text-center shadow-sm">
-                        <p className="text-[10px] font-semibold uppercase tracking-wider text-blue-700 mb-0.5">
-                          Initial Buy Note from {activeReq.buyerName}
-                        </p>
-                        <p className="text-xs text-slate-800 italic">"{activeReq.note}"</p>
-                      </div>
-                    )}
-
-                    {buyChatMessages.length === 0 ? (
-                      <div className="py-10 text-center space-y-1.5">
-                        <MessageCircle className="w-7 h-7 text-white/75 mx-auto" />
-                        <p className="text-xs text-white font-medium drop-shadow">
-                          No chat messages yet. Say hello to start coordinating!
-                        </p>
-                      </div>
-                    ) : (
-                      buyChatMessages.map((msg) => {
-                        const isMine = Boolean(currentUser && msg.senderId === currentUser.uid);
-                        return (
-                          <div
-                            key={msg.id}
-                            className={`flex flex-col ${isMine ? 'items-end' : 'items-start'}`}
-                          >
-                            <div className="flex items-center gap-1.5 mb-1 px-1">
-                              <span className="text-[10px] text-white/90 font-medium drop-shadow-sm">
-                                {isMine ? 'You' : msg.senderName} •{' '}
-                                {msg.senderRole === 'seller' ? 'Owner' : 'Applicant'}
-                              </span>
-                            </div>
-                            <div
-                              className={`max-w-[82%] sm:max-w-md px-3.5 py-2.5 rounded-2xl text-xs leading-relaxed shadow-md backdrop-blur-md ${
-                                isMine
-                                  ? 'bg-blue-600/90 text-white border border-blue-400/40 rounded-br-sm'
-                                  : 'bg-white/90 text-slate-900 border border-white rounded-bl-sm'
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <h3 className="text-sm font-semibold text-slate-900 truncate">
+                              {srvPartnerName}
+                            </h3>
+                            <span className="text-[11px] px-2 py-0.5 rounded-full bg-cyan-50 text-cyan-800 border border-cyan-200 font-semibold">
+                              {isActiveSeeker ? 'Hiring User' : 'Seeker'}
+                            </span>
+                            <span
+                              className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full text-white ${
+                                activeSrvReq.status === 'accepted'
+                                  ? 'bg-emerald-600'
+                                  : activeSrvReq.status === 'completed'
+                                  ? 'bg-emerald-700'
+                                  : activeSrvReq.status === 'pending'
+                                  ? 'bg-cyan-600'
+                                  : 'bg-slate-500'
                               }`}
                             >
-                              <p className="whitespace-pre-wrap break-words">{msg.text}</p>
-                              {isMine && (
-                                <div
-                                  className="mt-1 flex items-center justify-end gap-1"
-                                  title={msg.receivedByRecipient ? 'Received' : 'Sent'}
-                                >
-                                  {msg.receivedByRecipient ? (
-                                    <CheckCheck
-                                      className="w-4 h-4 text-emerald-300"
-                                      strokeWidth={2.5}
-                                      aria-label="Message received"
-                                    />
-                                  ) : (
-                                    <Check
-                                      className="w-3.5 h-3.5 text-white/70"
-                                      strokeWidth={2.2}
-                                      aria-label="Message sent"
-                                    />
-                                  )}
-                                </div>
-                              )}
-                            </div>
+                              {activeSrvReq.status}
+                            </span>
                           </div>
-                        );
-                      })
-                    )}
-
-                    {isActivePartnerTyping && (
-                      <div className="flex flex-col items-start">
-                        <div className="flex items-center gap-1.5 mb-1 px-1">
-                          <span className="text-[10px] text-emerald-200 font-medium drop-shadow-sm">
-                            {partnerName} is typing
-                          </span>
-                        </div>
-                        <div className="px-4 py-2.5 rounded-2xl rounded-bl-sm bg-white/90 backdrop-blur-md border border-white flex items-center gap-1.5 shadow">
-                          <span className="w-2 h-2 rounded-full bg-emerald-600 animate-bounce" />
-                          <span
-                            className="w-2 h-2 rounded-full bg-emerald-600 animate-bounce"
-                            style={{ animationDelay: '0.15s' }}
-                          />
-                          <span
-                            className="w-2 h-2 rounded-full bg-emerald-600 animate-bounce"
-                            style={{ animationDelay: '0.3s' }}
-                          />
+                          {isActiveSrvPartnerTyping ? (
+                            <p className="text-xs text-emerald-600 font-medium flex items-center gap-1">
+                              <span>{srvPartnerName} is typing</span>
+                              <span className="inline-flex gap-0.5">
+                                <span className="w-1 h-1 rounded-full bg-emerald-600 animate-bounce" />
+                                <span
+                                  className="w-1 h-1 rounded-full bg-emerald-600 animate-bounce"
+                                  style={{ animationDelay: '0.15s' }}
+                                />
+                                <span
+                                  className="w-1 h-1 rounded-full bg-emerald-600 animate-bounce"
+                                  style={{ animationDelay: '0.3s' }}
+                                />
+                              </span>
+                            </p>
+                          ) : (
+                            <p className="text-xs text-slate-600 truncate">
+                              {activeSrvReq.serviceTitle} •{' '}
+                              <span className="text-emerald-700 font-semibold">
+                                {activeSrvReq.rate}
+                              </span>
+                              {activeSrvReq.hireDate
+                                ? ` • ${activeSrvReq.hireDate}${
+                                    activeSrvReq.hireTime ? ` ${activeSrvReq.hireTime}` : ''
+                                  }`
+                                : ''}
+                            </p>
+                          )}
+                          {activeSrvReq.hirerLocationName && (
+                            <p className="text-[11px] text-cyan-700 truncate flex items-center gap-1 mt-0.5">
+                              <MapPin className="w-3 h-3 shrink-0" />
+                              <span>{activeSrvReq.hirerLocationName}</span>
+                            </p>
+                          )}
                         </div>
                       </div>
-                    )}
 
-                    <div ref={buyChatEndRef} />
-                  </div>
-
-                  {/* Chat Error & Composer Bar (White) */}
-                  <div className="p-3.5 border-t border-slate-200 bg-white/95 backdrop-blur-xl text-slate-900 shrink-0 space-y-2 shadow-[0_-4px_20px_rgba(0,0,0,0.06)]">
-                    {buyChatError && (
-                      <p className="text-xs text-rose-700 bg-rose-50 border border-rose-200 rounded-xl px-3 py-2">
-                        {buyChatError}
-                      </p>
-                    )}
-                    {activeReq.status === 'declined' ? (
-                      <div className="py-2.5 px-3 rounded-xl bg-slate-100 text-center text-xs text-slate-600 border border-slate-200">
-                        This buy request was declined — chat is closed.
+                      <div className="flex flex-wrap items-center gap-2 shrink-0">
+                        {isActiveSeeker && activeSrvReq.status === 'pending' && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                triggerClickSound();
+                                void handleAcceptServiceHireRequest(activeSrvReq);
+                              }}
+                              disabled={processingHireRequestId !== null}
+                              className="px-3.5 py-2 rounded-xl bg-cyan-600 hover:bg-cyan-700 disabled:opacity-50 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer shadow-sm"
+                            >
+                              {processingHireRequestId === activeSrvReq.id ? (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              ) : (
+                                <Check className="w-3.5 h-3.5" />
+                              )}
+                              <span>Accept Hire</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                triggerClickSound();
+                                void handleDeclineServiceHireRequest(activeSrvReq);
+                              }}
+                              disabled={processingHireRequestId !== null}
+                              className="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 border border-slate-200 disabled:opacity-50 text-slate-700 text-xs font-medium cursor-pointer"
+                            >
+                              Decline
+                            </button>
+                          </>
+                        )}
                       </div>
-                    ) : (
-                      <>
-                        {showEmojiPicker && (
-                          <div className="p-2.5 rounded-2xl bg-white border border-slate-200 shadow-lg grid grid-cols-8 gap-2 mb-2 animate-in fade-in zoom-in-95 duration-150">
-                            {['👍', '❤️', '😊', '🎉', '🔥', '👋', '🚀', '⭐', '💰', '✅', '🙏', '🙌', '🤝', '💡', '😎', '👏'].map((emoji) => (
-                              <button
-                                key={emoji}
-                                type="button"
-                                onClick={() => {
-                                  triggerClickSound();
-                                  setBuyChatInput((prev) => prev + emoji);
-                                  setShowEmojiPicker(false);
-                                }}
-                                className="w-9 h-9 rounded-xl hover:bg-slate-100 flex items-center justify-center text-lg cursor-pointer transition-transform hover:scale-110 active:scale-95"
+                    </div>
+
+                    {/* Service Hire Chat Messages Stream */}
+                    <div className="flex-1 min-h-0 overflow-y-auto px-4 py-4 space-y-3">
+                      {activeSrvReq.note && (
+                        <div className="max-w-lg mx-auto p-3 rounded-2xl bg-white border border-cyan-200 text-center shadow-sm">
+                          <p className="text-[10px] font-semibold uppercase tracking-wider text-cyan-700 mb-0.5">
+                            Initial Gig Note from {activeSrvReq.hirerName}
+                          </p>
+                          <p className="text-xs text-slate-800 italic">"{activeSrvReq.note}"</p>
+                        </div>
+                      )}
+
+                      {serviceChatMessages.length === 0 ? (
+                        <div className="py-10 text-center space-y-1.5">
+                          <MessageCircle className="w-7 h-7 text-slate-400 mx-auto" />
+                          <p className="text-xs text-slate-600 font-medium">
+                            No chat messages yet. Say hello to coordinate your gig!
+                          </p>
+                        </div>
+                      ) : (
+                        serviceChatMessages.map((msg) => {
+                          const isMine = Boolean(currentUser && msg.senderId === currentUser.uid);
+                          return (
+                            <div
+                              key={msg.id}
+                              className={`flex flex-col ${isMine ? 'items-end' : 'items-start'}`}
+                            >
+                              <div className="flex items-center gap-1.5 mb-1 px-1">
+                                <span className="text-[10px] text-slate-500 font-medium">
+                                  {isMine ? 'You' : msg.senderName} •{' '}
+                                  {msg.senderRole === 'seeker' ? 'Seeker' : 'Client'}
+                                </span>
+                              </div>
+                              <div
+                                className={`max-w-[82%] sm:max-w-md px-3.5 py-2.5 rounded-2xl text-xs leading-relaxed shadow-sm ${
+                                  isMine
+                                    ? 'bg-cyan-600 text-white border border-cyan-600 rounded-br-sm'
+                                    : 'bg-white text-slate-900 border border-slate-200 rounded-bl-sm'
+                                }`}
                               >
-                                {emoji}
-                              </button>
-                            ))}
+                                <p className="whitespace-pre-wrap break-words">{msg.text}</p>
+                                {isMine && (
+                                  <div
+                                    className="mt-1 flex items-center justify-end gap-1"
+                                    title={msg.receivedByRecipient ? 'Received' : 'Sent'}
+                                  >
+                                    {msg.receivedByRecipient ? (
+                                      <CheckCheck
+                                        className="w-4 h-4 text-emerald-300"
+                                        strokeWidth={2.5}
+                                        aria-label="Message received"
+                                      />
+                                    ) : (
+                                      <Check
+                                        className="w-3.5 h-3.5 text-white/80"
+                                        strokeWidth={2.2}
+                                        aria-label="Message sent"
+                                      />
+                                    )}
+                                  </div>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })
+                      )}
+
+                      {isActiveSrvPartnerTyping && (
+                        <div className="flex flex-col items-start">
+                          <div className="flex items-center gap-1.5 mb-1 px-1">
+                            <span className="text-[10px] text-emerald-700 font-medium">
+                              {srvPartnerName} is typing
+                            </span>
+                          </div>
+                          <div className="px-4 py-2.5 rounded-2xl rounded-bl-sm bg-white border border-slate-200 flex items-center gap-1.5 shadow-sm">
+                            <span className="w-2 h-2 rounded-full bg-emerald-600 animate-bounce" />
+                            <span
+                              className="w-2 h-2 rounded-full bg-emerald-600 animate-bounce"
+                              style={{ animationDelay: '0.15s' }}
+                            />
+                            <span
+                              className="w-2 h-2 rounded-full bg-emerald-600 animate-bounce"
+                              style={{ animationDelay: '0.3s' }}
+                            />
+                          </div>
+                        </div>
+                      )}
+
+                      <div ref={buyChatEndRef} />
+                    </div>
+
+                    {/* Service Chat Error & Composer Bar (White) */}
+                    <div className="p-3.5 border-t border-slate-200 bg-white text-slate-900 shrink-0 space-y-2 shadow-[0_-4px_20px_rgba(0,0,0,0.06)]">
+                      {buyChatError && (
+                        <p className="text-xs text-rose-700 bg-rose-50 border border-rose-200 rounded-xl px-3 py-2">
+                          {buyChatError}
+                        </p>
+                      )}
+                      {activeSrvReq.status !== 'pending' && activeSrvReq.status !== 'accepted' ? (
+                        <div className="py-2.5 px-3 rounded-xl bg-slate-100 text-center text-xs text-slate-600 border border-slate-200">
+                          This hire request is {activeSrvReq.status} — chat is closed.
+                        </div>
+                      ) : (
+                        <>
+                          {showEmojiPicker && (
+                            <div className="p-2.5 rounded-2xl bg-white border border-slate-200 shadow-lg grid grid-cols-8 gap-2 mb-2 animate-in fade-in zoom-in-95 duration-150">
+                              {[
+                                '👍',
+                                '❤️',
+                                '😊',
+                                '🎉',
+                                '🔥',
+                                '👋',
+                                '🚀',
+                                '⭐',
+                                '💰',
+                                '✅',
+                                '🙏',
+                                '🙌',
+                                '🤝',
+                                '💡',
+                                '😎',
+                                '👏',
+                              ].map((emoji) => (
+                                <button
+                                  key={emoji}
+                                  type="button"
+                                  onClick={() => {
+                                    triggerClickSound();
+                                    setBuyChatInput((prev) => prev + emoji);
+                                    setShowEmojiPicker(false);
+                                  }}
+                                  className="w-9 h-9 rounded-xl hover:bg-slate-100 flex items-center justify-center text-lg cursor-pointer transition-transform hover:scale-110 active:scale-95"
+                                >
+                                  {emoji}
+                                </button>
+                              ))}
+                            </div>
+                          )}
+                          <form
+                            onSubmit={(e) => void handleSendServiceChatMessage(e)}
+                            className="flex gap-2 relative"
+                          >
+                            <button
+                              type="button"
+                              onClick={() => {
+                                triggerClickSound();
+                                setShowEmojiPicker((prev) => !prev);
+                              }}
+                              aria-label="Toggle Emoji Picker"
+                              className={`w-11 h-11 rounded-2xl flex items-center justify-center border cursor-pointer transition-colors shrink-0 ${
+                                showEmojiPicker
+                                  ? 'bg-cyan-50 text-cyan-600 border-cyan-300'
+                                  : 'bg-slate-100 hover:bg-slate-200 text-slate-700 border-slate-200'
+                              }`}
+                            >
+                              <Smile className="w-5 h-5" />
+                            </button>
+                            <input
+                              type="text"
+                              maxLength={500}
+                              value={buyChatInput}
+                              onChange={(e) => handleBuyChatInputChange(e.target.value)}
+                              onBlur={() => {
+                                if (activeSrvReq) void sendServiceTypingStatus(activeSrvReq, false);
+                              }}
+                              placeholder={`Message ${srvPartnerName || 'user'} about ${activeSrvReq.serviceTitle}...`}
+                              className="flex-1 px-4 py-3 rounded-2xl bg-slate-100 focus:bg-white border border-slate-200 text-slate-900 placeholder-slate-400 text-sm focus:outline-none focus:ring-2 focus:ring-cyan-500/30"
+                            />
+                            <button
+                              type="submit"
+                              disabled={!buyChatInput.trim() || isSendingBuyChat}
+                              className="px-4 py-3 rounded-2xl bg-cyan-600 hover:bg-cyan-700 disabled:opacity-50 text-white text-sm font-semibold flex items-center gap-1.5 cursor-pointer transition-colors shrink-0"
+                            >
+                              {isSendingBuyChat ? (
+                                <Loader2 className="w-4 h-4 animate-spin" />
+                              ) : (
+                                <Send className="w-4 h-4" />
+                              )}
+                              <span className="hidden sm:inline">Send</span>
+                            </button>
+                          </form>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                ) : activeReq ? (
+                  <div className="flex-1 min-h-0 flex flex-col bg-[#F0F2F5]">
+                    {/* Active Request Summary Bar (White) */}
+                    <div className="px-4 py-3.5 border-b border-slate-200 bg-white text-slate-900 flex flex-wrap items-center justify-between gap-3 shrink-0 shadow-sm">
+                      <div className="flex items-center gap-3 min-w-0">
+                        {matchedListingForActive?.imageUrls?.[0] &&
+                        isSafeImageSrc(matchedListingForActive.imageUrls[0]) ? (
+                          <img
+                            src={matchedListingForActive.imageUrls[0]}
+                            alt={activeReq.listingTitle}
+                            className="w-11 h-11 rounded-xl object-cover border border-slate-200 shrink-0 shadow-sm"
+                          />
+                        ) : isActiveSeller &&
+                          activeReq.buyerPhotoUrl &&
+                          isSafeImageSrc(activeReq.buyerPhotoUrl) ? (
+                          <img
+                            src={activeReq.buyerPhotoUrl}
+                            alt={partnerName}
+                            referrerPolicy="no-referrer"
+                            className="w-10 h-10 rounded-full object-cover border-2 border-blue-500 shrink-0"
+                          />
+                        ) : (
+                          <div className="w-10 h-10 rounded-full bg-blue-600 flex items-center justify-center shrink-0">
+                            <UserIcon className="w-5 h-5 text-white" />
                           </div>
                         )}
-                        <form onSubmit={(e) => void handleSendBuyChatMessage(e)} className="flex gap-2 relative">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              triggerClickSound();
-                              setShowEmojiPicker((prev) => !prev);
-                            }}
-                            aria-label="Toggle Emoji Picker"
-                            className={`w-11 h-11 rounded-2xl flex items-center justify-center border cursor-pointer transition-colors shrink-0 ${
-                              showEmojiPicker ? 'bg-blue-50 text-blue-600 border-blue-300' : 'bg-slate-100 hover:bg-slate-200 text-slate-700 border-slate-200'
-                            }`}
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <h3 className="text-sm font-semibold text-slate-900 truncate">
+                              {partnerName}
+                            </h3>
+                            <span className="text-[11px] px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 border border-slate-200">
+                              {isActiveSeller ? 'Buy Applicant' : 'Item Owner'}
+                            </span>
+                            <span
+                              className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full ${
+                                activeReq.status === 'accepted'
+                                  ? 'bg-emerald-600 text-white'
+                                  : activeReq.status === 'declined'
+                                  ? 'bg-slate-500 text-white'
+                                  : 'bg-blue-600 text-white'
+                              }`}
+                            >
+                              {activeReq.status}
+                            </span>
+                          </div>
+                          {isActivePartnerTyping ? (
+                            <p className="text-xs text-emerald-600 font-medium flex items-center gap-1">
+                              <span>{partnerName} is typing</span>
+                              <span className="inline-flex gap-0.5">
+                                <span className="w-1 h-1 rounded-full bg-emerald-600 animate-bounce" />
+                                <span
+                                  className="w-1 h-1 rounded-full bg-emerald-600 animate-bounce"
+                                  style={{ animationDelay: '0.15s' }}
+                                />
+                                <span
+                                  className="w-1 h-1 rounded-full bg-emerald-600 animate-bounce"
+                                  style={{ animationDelay: '0.3s' }}
+                                />
+                              </span>
+                            </p>
+                          ) : (
+                            <p className="text-xs text-slate-600 truncate">
+                              {activeReq.listingTitle} •{' '}
+                              <span className="text-emerald-700 font-semibold">{activeReq.price}</span>
+                            </p>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-2 shrink-0">
+                        {isActiveSeller && activeReq.status === 'pending' && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                triggerClickSound();
+                                void handleAcceptBuyRequest(activeReq);
+                              }}
+                              disabled={processingBuyRequestId !== null}
+                              className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer shadow-sm"
+                            >
+                              {processingBuyRequestId === activeReq.id ? (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              ) : (
+                                <Check className="w-3.5 h-3.5" />
+                              )}
+                              <span>Accept Applicant</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                triggerClickSound();
+                                void handleDeclineBuyRequest(activeReq);
+                              }}
+                              disabled={processingBuyRequestId !== null}
+                              className="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 border border-slate-200 disabled:opacity-50 text-slate-700 text-xs font-medium cursor-pointer"
+                            >
+                              Decline
+                            </button>
+                          </>
+                        )}
+
+                        {!isActiveSeller &&
+                          activeReq.status === 'accepted' &&
+                          (matchedOrderForActive || matchedListingForActive) && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                triggerClickSound();
+                                const target = matchedOrderForActive ?? matchedListingForActive;
+                                if (!target) return;
+                                setActiveItemRoute({
+                                  id: activeReq.listingId,
+                                  title: activeReq.listingTitle,
+                                  locationName: target.locationName,
+                                  lat: target.lat,
+                                  lng: target.lng,
+                                });
+                                setShowBuyApplicantsFullScreen(false);
+                              }}
+                              className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer shadow-sm"
+                            >
+                              <Navigation className="w-3.5 h-3.5" />
+                              <span>Pickup Directions</span>
+                            </button>
+                          )}
+                      </div>
+                    </div>
+
+                    {/* Chat Messages Stream */}
+                    <div className="flex-1 min-h-0 overflow-y-auto px-4 py-4 space-y-3">
+                      {activeReq.note && (
+                        <div className="max-w-lg mx-auto p-3 rounded-2xl bg-white border border-slate-200 text-center shadow-sm">
+                          <p className="text-[10px] font-semibold uppercase tracking-wider text-blue-700 mb-0.5">
+                            Initial Buy Note from {activeReq.buyerName}
+                          </p>
+                          <p className="text-xs text-slate-800 italic">"{activeReq.note}"</p>
+                        </div>
+                      )}
+
+                      {buyChatMessages.length === 0 ? (
+                        <div className="py-10 text-center space-y-1.5">
+                          <MessageCircle className="w-7 h-7 text-slate-400 mx-auto" />
+                          <p className="text-xs text-slate-600 font-medium">
+                            No chat messages yet. Say hello to start coordinating!
+                          </p>
+                        </div>
+                      ) : (
+                        buyChatMessages.map((msg) => {
+                          const isMine = Boolean(currentUser && msg.senderId === currentUser.uid);
+                          return (
+                            <div
+                              key={msg.id}
+                              className={`flex flex-col ${isMine ? 'items-end' : 'items-start'}`}
+                            >
+                              <div className="flex items-center gap-1.5 mb-1 px-1">
+                                <span className="text-[10px] text-slate-500 font-medium">
+                                  {isMine ? 'You' : msg.senderName} •{' '}
+                                  {msg.senderRole === 'seller' ? 'Owner' : 'Applicant'}
+                                </span>
+                              </div>
+                              <div
+                                className={`max-w-[82%] sm:max-w-md px-3.5 py-2.5 rounded-2xl text-xs leading-relaxed shadow-sm ${
+                                  isMine
+                                    ? 'bg-blue-600 text-white border border-blue-600 rounded-br-sm'
+                                    : 'bg-white text-slate-900 border border-slate-200 rounded-bl-sm'
+                                }`}
+                              >
+                                <p className="whitespace-pre-wrap break-words">{msg.text}</p>
+                                {isMine && (
+                                  <div
+                                    className="mt-1 flex items-center justify-end gap-1"
+                                    title={msg.receivedByRecipient ? 'Received' : 'Sent'}
+                                  >
+                                    {msg.receivedByRecipient ? (
+                                      <CheckCheck
+                                        className="w-4 h-4 text-emerald-300"
+                                        strokeWidth={2.5}
+                                        aria-label="Message received"
+                                      />
+                                    ) : (
+                                      <Check
+                                        className="w-3.5 h-3.5 text-white/80"
+                                        strokeWidth={2.2}
+                                        aria-label="Message sent"
+                                      />
+                                    )}
+                                  </div>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })
+                      )}
+
+                      {isActivePartnerTyping && (
+                        <div className="flex flex-col items-start">
+                          <div className="flex items-center gap-1.5 mb-1 px-1">
+                            <span className="text-[10px] text-emerald-700 font-medium">
+                              {partnerName} is typing
+                            </span>
+                          </div>
+                          <div className="px-4 py-2.5 rounded-2xl rounded-bl-sm bg-white border border-slate-200 flex items-center gap-1.5 shadow-sm">
+                            <span className="w-2 h-2 rounded-full bg-emerald-600 animate-bounce" />
+                            <span
+                              className="w-2 h-2 rounded-full bg-emerald-600 animate-bounce"
+                              style={{ animationDelay: '0.15s' }}
+                            />
+                            <span
+                              className="w-2 h-2 rounded-full bg-emerald-600 animate-bounce"
+                              style={{ animationDelay: '0.3s' }}
+                            />
+                          </div>
+                        </div>
+                      )}
+
+                      <div ref={buyChatEndRef} />
+                    </div>
+
+                    {/* Chat Error & Composer Bar (White) */}
+                    <div className="p-3.5 border-t border-slate-200 bg-white text-slate-900 shrink-0 space-y-2 shadow-[0_-4px_20px_rgba(0,0,0,0.06)]">
+                      {buyChatError && (
+                        <p className="text-xs text-rose-700 bg-rose-50 border border-rose-200 rounded-xl px-3 py-2">
+                          {buyChatError}
+                        </p>
+                      )}
+                      {activeReq.status === 'declined' ? (
+                        <div className="py-2.5 px-3 rounded-xl bg-slate-100 text-center text-xs text-slate-600 border border-slate-200">
+                          This buy request was declined — chat is closed.
+                        </div>
+                      ) : (
+                        <>
+                          {showEmojiPicker && (
+                            <div className="p-2.5 rounded-2xl bg-white border border-slate-200 shadow-lg grid grid-cols-8 gap-2 mb-2 animate-in fade-in zoom-in-95 duration-150">
+                              {[
+                                '👍',
+                                '❤️',
+                                '😊',
+                                '🎉',
+                                '🔥',
+                                '👋',
+                                '🚀',
+                                '⭐',
+                                '💰',
+                                '✅',
+                                '🙏',
+                                '🙌',
+                                '🤝',
+                                '💡',
+                                '😎',
+                                '👏',
+                              ].map((emoji) => (
+                                <button
+                                  key={emoji}
+                                  type="button"
+                                  onClick={() => {
+                                    triggerClickSound();
+                                    setBuyChatInput((prev) => prev + emoji);
+                                    setShowEmojiPicker(false);
+                                  }}
+                                  className="w-9 h-9 rounded-xl hover:bg-slate-100 flex items-center justify-center text-lg cursor-pointer transition-transform hover:scale-110 active:scale-95"
+                                >
+                                  {emoji}
+                                </button>
+                              ))}
+                            </div>
+                          )}
+                          <form
+                            onSubmit={(e) => void handleSendBuyChatMessage(e)}
+                            className="flex gap-2 relative"
                           >
-                            <Smile className="w-5 h-5" />
-                          </button>
-                          <input
-                            type="text"
-                            maxLength={500}
-                            value={buyChatInput}
-                            onChange={(e) => handleBuyChatInputChange(e.target.value)}
-                            onBlur={() => {
-                              if (activeReq) void sendTypingStatus(activeReq, false);
-                            }}
-                            placeholder={`Message ${partnerName || 'user'} about ${activeReq.listingTitle}...`}
-                            className="flex-1 px-4 py-3 rounded-2xl bg-slate-100 focus:bg-white border border-slate-200 text-slate-900 placeholder-slate-400 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/30"
-                          />
-                          <button
-                            type="submit"
-                            disabled={!buyChatInput.trim() || isSendingBuyChat}
-                            className="px-4 py-3 rounded-2xl bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-sm font-semibold flex items-center gap-1.5 cursor-pointer transition-colors shrink-0"
-                          >
-                            {isSendingBuyChat ? (
-                              <Loader2 className="w-4 h-4 animate-spin" />
-                            ) : (
-                              <Send className="w-4 h-4" />
-                            )}
-                            <span className="hidden sm:inline">Send</span>
-                          </button>
-                        </form>
-                      </>
-                    )}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                triggerClickSound();
+                                setShowEmojiPicker((prev) => !prev);
+                              }}
+                              aria-label="Toggle Emoji Picker"
+                              className={`w-11 h-11 rounded-2xl flex items-center justify-center border cursor-pointer transition-colors shrink-0 ${
+                                showEmojiPicker
+                                  ? 'bg-blue-50 text-blue-600 border-blue-300'
+                                  : 'bg-slate-100 hover:bg-slate-200 text-slate-700 border-slate-200'
+                              }`}
+                            >
+                              <Smile className="w-5 h-5" />
+                            </button>
+                            <input
+                              type="text"
+                              maxLength={500}
+                              value={buyChatInput}
+                              onChange={(e) => handleBuyChatInputChange(e.target.value)}
+                              onBlur={() => {
+                                if (activeReq) void sendTypingStatus(activeReq, false);
+                              }}
+                              placeholder={`Message ${partnerName || 'user'} about ${activeReq.listingTitle}...`}
+                              className="flex-1 px-4 py-3 rounded-2xl bg-slate-100 focus:bg-white border border-slate-200 text-slate-900 placeholder-slate-400 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/30"
+                            />
+                            <button
+                              type="submit"
+                              disabled={!buyChatInput.trim() || isSendingBuyChat}
+                              className="px-4 py-3 rounded-2xl bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-sm font-semibold flex items-center gap-1.5 cursor-pointer transition-colors shrink-0"
+                            >
+                              {isSendingBuyChat ? (
+                                <Loader2 className="w-4 h-4 animate-spin" />
+                              ) : (
+                                <Send className="w-4 h-4" />
+                              )}
+                              <span className="hidden sm:inline">Send</span>
+                            </button>
+                          </form>
+                        </>
+                      )}
+                    </div>
                   </div>
-                </div>
+                ) : null}
               </div>
             )}
           </div>
         );
       })()}
 
-      {/* Bottom Right Floating Action Bubbles (Separated) */}
-      <div className="absolute bottom-6 sm:bottom-8 right-4 sm:right-5 z-[1000] flex flex-col items-center gap-2 pb-[env(safe-area-inset-bottom)]">
-        {/* Small Seekers Trade Icon (At the top of the Menu icon, more upper) */}
-        {activeOverlay === null &&
-          !showSeekersFullScreen &&
-          !showReferralsFullScreen &&
-          !showBuyApplicantsFullScreen && (
-            <button
-              type="button"
-              onClick={() => {
-                triggerClickSound();
-                setSeekersTab('services');
-                setShowSeekersFullScreen(true);
-              }}
-              title="Seekers Trade"
-              aria-label="Seekers Trade"
-              className="mb-5 w-9 h-9 rounded-full bg-white hover:bg-slate-50 text-cyan-600 shadow-lg border border-slate-200 flex items-center justify-center transition-all active:scale-95 cursor-pointer relative focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500 after:content-[''] after:absolute after:-inset-1"
-            >
-              <SeekerLogo className="w-4 h-4 text-cyan-600" />
-              {publicServices.length > 0 && (
-                <span className="absolute -top-1 -right-1 min-w-[14px] h-3.5 px-0.5 rounded-full bg-cyan-600 text-white text-[9px] font-bold flex items-center justify-center tabular-nums">
-                  {publicServices.length}
-                </span>
-              )}
-            </button>
-          )}
-
-        {/* Menu Icon Bubble (Above the other icons) */}
-        <button
-          onClick={() => {
-            triggerClickSound();
-            setActiveOverlay((prev) => (prev ? null : 'menu'));
-          }}
-          title="Menu"
-          aria-label="Menu"
-          className={`w-9 h-9 rounded-full shadow-lg border flex items-center justify-center transition-all active:scale-95 cursor-pointer relative ${
-            activeOverlay !== null
-              ? 'bg-white text-blue-600 border-blue-300 ring-4 ring-blue-500/25'
-              : 'bg-white hover:bg-slate-50 text-slate-700 border-slate-200'
-          }`}
-        >
-          <Menu className="w-4 h-4 text-blue-600" />
-          {pendingIncomingApps.length +
-            pendingIncomingViewings.length +
-            pendingIncomingHireRequests.length +
-            pendingIncomingBuyRequests.length >
-            0 &&
-            activeOverlay === null && (
-            <span className="absolute -top-1 -right-1 w-3.5 h-3.5 rounded-full bg-rose-500 text-white text-[9px] font-bold flex items-center justify-center">
-              {pendingIncomingApps.length +
-                pendingIncomingViewings.length +
-                pendingIncomingHireRequests.length +
-                pendingIncomingBuyRequests.length}
-            </span>
-          )}
-        </button>
-
+      {/* Bottom Right Floating Action Bubbles (Separated, Except Zoom Group) */}
+      <div className="absolute bottom-6 sm:bottom-8 right-4 sm:right-5 z-[1000] flex flex-col items-center gap-4 sm:gap-5">
         {/* Back to User Location Button */}
         <button
           onClick={handleCenterOnUser}
@@ -14582,21 +20264,23 @@ export default function App() {
           {isSatellite ? <Globe className="w-4 h-4" /> : <Layers className="w-4 h-4" />}
         </button>
 
-        {/* Zoom Controls Bubble */}
-        <div className="flex flex-col bg-white rounded-xl shadow-lg border border-slate-200 overflow-hidden">
+        {/* Grouped Zoom Controls Bubbles (Kept Together) */}
+        <div className="flex flex-col items-center gap-1.5">
           <button
+            type="button"
             onClick={handleZoomIn}
             title="Zoom In"
             aria-label="Zoom In"
-            className="w-9 h-9 hover:bg-slate-50 text-slate-700 flex items-center justify-center transition-colors cursor-pointer border-b border-slate-100"
+            className="w-9 h-9 bg-white hover:bg-slate-50 text-slate-700 rounded-full shadow-lg border border-slate-200 flex items-center justify-center transition-all active:scale-95 cursor-pointer"
           >
             <Plus className="w-4 h-4" />
           </button>
           <button
+            type="button"
             onClick={handleZoomOut}
             title="Zoom Out"
             aria-label="Zoom Out"
-            className="w-9 h-9 hover:bg-slate-50 text-slate-700 flex items-center justify-center transition-colors cursor-pointer"
+            className="w-9 h-9 bg-white hover:bg-slate-50 text-slate-700 rounded-full shadow-lg border border-slate-200 flex items-center justify-center transition-all active:scale-95 cursor-pointer"
           >
             <Minus className="w-4 h-4" />
           </button>
@@ -14605,6 +20289,43 @@ export default function App() {
 
       {/* Map Container */}
       <div ref={mapRef} className="w-full h-full z-0 bg-slate-950" />
+      </div>
+
+      {/* Bottom Bar with Centered Glowing Menu Icon */}
+      <nav
+        aria-label="Map Bottom Bar"
+        className="w-full shrink-0 z-[1000] bg-white border-t border-slate-200 px-4 py-2 pb-[calc(0.5rem+env(safe-area-inset-bottom))] flex items-center justify-center shadow-[0_-4px_20px_rgba(0,0,0,0.08)]"
+      >
+        <button
+          type="button"
+          onClick={() => {
+            triggerClickSound();
+            setActiveOverlay((prev) => (prev ? null : 'menu'));
+          }}
+          title="Menu"
+          aria-label="Menu"
+          className={`w-11 h-11 rounded-full border flex items-center justify-center transition-all active:scale-95 cursor-pointer relative animate-menu-glow ${
+            activeOverlay !== null
+              ? 'bg-gradient-to-br from-cyan-400 via-blue-500 to-indigo-600 text-white border-white ring-4 ring-cyan-400/40'
+              : 'bg-gradient-to-br from-cyan-500 via-blue-600 to-indigo-600 hover:from-cyan-400 hover:via-blue-500 hover:to-indigo-500 text-white border-cyan-300/85'
+          }`}
+        >
+          <Menu className="w-5 h-5 text-white drop-shadow-[0_0_6px_rgba(255,255,255,0.9)]" />
+          {pendingIncomingApps.length +
+            pendingIncomingViewings.length +
+            pendingIncomingHireRequests.length +
+            pendingIncomingBuyRequests.length >
+            0 &&
+            activeOverlay === null && (
+            <span className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-rose-500 text-white text-[9px] font-bold flex items-center justify-center border border-white">
+              {pendingIncomingApps.length +
+                pendingIncomingViewings.length +
+                pendingIncomingHireRequests.length +
+                pendingIncomingBuyRequests.length}
+            </span>
+          )}
+        </button>
+      </nav>
     </div>
   );
 }

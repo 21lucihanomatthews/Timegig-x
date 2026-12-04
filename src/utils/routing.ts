@@ -3,6 +3,8 @@ export interface RouteInfo {
   distanceMeters: number;
   durationSeconds: number;
   nextInstruction: string;
+  maneuverType?: string;
+  maneuverModifier?: string;
 }
 
 export async function fetchNavigationRoute(
@@ -25,7 +27,13 @@ export async function fetchNavigationRoute(
         const firstStep = steps[0];
         const nextStep = steps[1] ?? firstStep;
         let nextInstruction = 'Proceed toward destination';
+        let maneuverType: string | undefined;
+        let maneuverModifier: string | undefined;
         if (nextStep?.maneuver) {
+          maneuverType = nextStep.maneuver.type ? String(nextStep.maneuver.type) : undefined;
+          maneuverModifier = nextStep.maneuver.modifier
+            ? String(nextStep.maneuver.modifier)
+            : undefined;
           const type = String(nextStep.maneuver.type || '').replace(/_/g, ' ');
           const modifier = nextStep.maneuver.modifier ? ` ${nextStep.maneuver.modifier}` : '';
           const road = nextStep.name ? ` onto ${nextStep.name}` : '';
@@ -38,6 +46,8 @@ export async function fetchNavigationRoute(
           distanceMeters: Number(route.distance ?? 0),
           durationSeconds: Number(route.duration ?? 0),
           nextInstruction,
+          maneuverType,
+          maneuverModifier,
         };
       }
     }
@@ -67,6 +77,8 @@ export async function fetchNavigationRoute(
     distanceMeters,
     durationSeconds: Math.round(distanceMeters / 11),
     nextInstruction: 'Head toward destination',
+    maneuverType: 'continue',
+    maneuverModifier: 'straight',
   };
 }
 
@@ -138,25 +150,48 @@ export function sampleRouteArrowPoints(
 
   if (totalMeters < 8) return [];
 
-  const targetDist =
-    totalMeters < 36
-      ? totalMeters / 2
-      : Math.min(totalMeters * 0.45, Math.max(18, totalMeters * 0.16));
-  for (let i = 0; i < segLengths.length; i++) {
-    if (cumLengths[i + 1] >= targetDist && segLengths[i] > 0.01) {
-      const t = Math.max(0, Math.min(1, (targetDist - cumLengths[i]) / segLengths[i]));
-      const p1 = coordinates[i];
-      const p2 = coordinates[i + 1];
-      return [
-        {
-          lat: p1[0] + (p2[0] - p1[0]) * t,
-          lng: p1[1] + (p2[1] - p1[1]) * t,
-          bearingDeg: computeSegmentBearingDeg(p1, p2),
-        },
-      ];
+  const targetCount =
+    totalMeters < 45
+      ? 2
+      : totalMeters < 180
+      ? 4
+      : Math.min(12, Math.max(5, Math.round(totalMeters / 120)));
+
+  const startMargin = Math.min(totalMeters * 0.12, 35);
+  const endMargin = Math.min(totalMeters * 0.12, 35);
+  const span = Math.max(1, totalMeters - startMargin - endMargin);
+
+  const targets: number[] = [];
+  if (targetCount <= 1) {
+    targets.push(totalMeters / 2);
+  } else {
+    for (let k = 0; k < targetCount; k++) {
+      const frac = k / (targetCount - 1);
+      targets.push(startMargin + span * frac);
     }
   }
 
-  return [];
+  const points: RoadArrowPoint[] = [];
+  let segIdx = 0;
+  for (const targetDist of targets) {
+    while (segIdx < segLengths.length - 1 && cumLengths[segIdx + 1] < targetDist) {
+      segIdx += 1;
+    }
+    if (segLengths[segIdx] > 0.01) {
+      const t = Math.max(
+        0,
+        Math.min(1, (targetDist - cumLengths[segIdx]) / segLengths[segIdx])
+      );
+      const p1 = coordinates[segIdx];
+      const p2 = coordinates[segIdx + 1];
+      points.push({
+        lat: p1[0] + (p2[0] - p1[0]) * t,
+        lng: p1[1] + (p2[1] - p1[1]) * t,
+        bearingDeg: computeSegmentBearingDeg(p1, p2),
+      });
+    }
+  }
+
+  return points;
 }
 

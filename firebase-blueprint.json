@@ -880,6 +880,11 @@
           "type": "number",
           "description": "Optional destination longitude of the hiring user"
         },
+        "hirerLocationName": {
+          "type": "string",
+          "description": "Optional human-readable gig destination name set by the hiring user",
+          "maxLength": 200
+        },
         "providerLat": {
           "type": "number",
           "description": "Live GPS latitude shared by the provider while en route"
@@ -895,7 +900,11 @@
         },
         "rating": {
           "type": "number",
-          "description": "Star rating from 1 to 5 once completed, 0 initially"
+          "description": "Average star rating from 1 to 5 once completed, 0 initially"
+        },
+        "ratingCount": {
+          "type": "integer",
+          "description": "Total number of star ratings received on this service"
         },
         "customStatus": {
           "type": "string",
@@ -973,13 +982,23 @@
           "description": "Optional HTTPS avatar URL of the hiring user",
           "maxLength": 500
         },
+        "hirerPhone": {
+          "type": "string",
+          "description": "Optional phone or WhatsApp number of the hiring user, shared privately with the seeker",
+          "maxLength": 30
+        },
         "hirerLat": {
           "type": "number",
           "description": "Optional latitude of the hiring user at request time"
         },
         "hirerLng": {
           "type": "number",
-          "description": "Optional longitude of the hiring user at request time"
+          "description": "Optional longitude of the hiring user's set gig destination"
+        },
+        "hirerLocationName": {
+          "type": "string",
+          "description": "Optional human-readable gig destination name set by the hiring user",
+          "maxLength": 200
         },
         "hireDate": {
           "type": "string",
@@ -1002,8 +1021,54 @@
         },
         "status": {
           "type": "string",
-          "enum": ["pending", "accepted", "declined", "completed"],
+          "enum": ["pending", "accepted", "declined", "completed", "cancelled"],
           "description": "Hire request lifecycle status"
+        },
+        "cancelReason": {
+          "type": "string",
+          "description": "Required reason given when either the hiring user or seeker cancels the gig",
+          "minLength": 1,
+          "maxLength": 300
+        },
+        "cancelledBy": {
+          "type": "string",
+          "enum": ["hirer", "seeker"],
+          "description": "Role of the user who cancelled the gig"
+        },
+        "cancelledByUserId": {
+          "type": "string",
+          "description": "UID of the user who cancelled the gig",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "cancelledByName": {
+          "type": "string",
+          "description": "Display name of the user who cancelled the gig",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "cancelledAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the gig was cancelled"
+        },
+        "providerTyping": {
+          "type": "boolean",
+          "description": "Whether the seeker (service provider) is currently typing in chat"
+        },
+        "providerTypingAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the seeker's latest typing state update"
+        },
+        "hirerTyping": {
+          "type": "boolean",
+          "description": "Whether the hiring user is currently typing in chat"
+        },
+        "hirerTypingAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the hiring user's latest typing state update"
         },
         "createdAt": {
           "type": "string",
@@ -1023,6 +1088,92 @@
         "hireTime",
         "note",
         "status",
+        "createdAt"
+      ]
+    },
+    "ServiceHireMessage": {
+      "title": "ServiceHireMessage",
+      "description": "A real-time chat message between a hiring user and a seeker (service provider) on a service hire request.",
+      "type": "object",
+      "properties": {
+        "requestId": {
+          "type": "string",
+          "description": "ID of the parent service hire request",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "serviceId": {
+          "type": "string",
+          "description": "ID of the target offered service",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "providerId": {
+          "type": "string",
+          "description": "UID of the seeker (service provider)",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "hirerId": {
+          "type": "string",
+          "description": "UID of the hiring user",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "senderId": {
+          "type": "string",
+          "description": "UID of the message sender",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "senderName": {
+          "type": "string",
+          "description": "Display name of the message sender",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "senderRole": {
+          "type": "string",
+          "enum": ["seeker", "hirer"],
+          "description": "Role of the message sender in the hire conversation"
+        },
+        "senderPhotoUrl": {
+          "type": "string",
+          "description": "Optional HTTPS avatar URL of the sender",
+          "maxLength": 500
+        },
+        "text": {
+          "type": "string",
+          "description": "Message text content",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "receivedByRecipient": {
+          "type": "boolean",
+          "description": "Whether the recipient has received the chat message"
+        },
+        "receivedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the recipient received the message"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the message was sent"
+        }
+      },
+      "required": [
+        "requestId",
+        "serviceId",
+        "providerId",
+        "hirerId",
+        "senderId",
+        "senderName",
+        "senderRole",
+        "text",
         "createdAt"
       ]
     },
@@ -1156,11 +1307,17 @@
       },
       "description": "Requests from app users to hire an offered service, keyed by {serviceId}_{hirerId}."
     },
+    "/serviceHireRequests/{hireRequestId}/messages/{messageId}": {
+      "schema": {
+        "$ref": "#/entities/ServiceHireMessage"
+      },
+      "description": "In-app chat messages between the seeker and hiring user for a service hire request."
+    },
     "/serviceRatings/{ratingId}": {
       "schema": {
         "$ref": "#/entities/ServiceRating"
       },
-      "description": "Star ratings given by hiring users upon service completion, keyed by {serviceId}."
+      "description": "Star ratings given by hiring users upon service completion, keyed by {serviceId}_{hirerId}."
     }
   }
 }
